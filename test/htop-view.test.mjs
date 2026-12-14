@@ -175,6 +175,24 @@ test("the view reads the pane's screen, draws it for the screen it is on, and re
   view.destroy();
 });
 
+test("a phone's row opens to its whole command, and stays open across reads", async () => {
+  const { view } = viewFor({ compact: true });
+  view.show();
+  await view.refresh();
+  const button = () => all(view.root, "htop-row-open").find((row) => row.getAttribute("data-pid") === "3799764");
+  assert.equal(button().getAttribute("aria-expanded"), "false");
+  press(view.root, button());
+  assert.equal(button().getAttribute("aria-expanded"), "true");
+  assert.equal(button().parentNode.className, "htop-row is-open");
+  assert.equal(all(view.root, "htop-row").filter((row) => row.className === "htop-row is-open").length, 1);
+  // a later screen draws it open still
+  view.relayout();
+  await view.refresh();
+  assert.equal(button().getAttribute("aria-expanded"), "true");
+  press(view.root, button());
+  assert.equal(button().getAttribute("aria-expanded"), "false");
+});
+
 test("a phone gets the cards and the rows", async () => {
   const { view } = viewFor({ compact: true });
   view.show();

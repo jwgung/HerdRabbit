@@ -94,13 +94,21 @@ export function renderSummary(document, meters) {
   return cards;
 }
 
-// A process per row: its command, CPU% and MEM% large, the rest small.
-export function renderProcessList(document, screen) {
+// A process per row: its command, CPU% and MEM% large, the rest small. A
+// row is a button: pressed, it opens to show its whole command, wrapped
+// (`open`: the PIDs of the rows opened).
+export function renderProcessList(document, screen, { open = new Set() } = {}) {
   const list = el(document, "ol", { className: "htop-list", attrs: { "aria-label": "Processes" } });
   const shownTitles = new Set(screen.columns.map((column) => column.title));
   for (const process of screen.processes) {
-    const item = el(document, "li", { className: "htop-row", attrs: { "data-pid": process.pid ?? "" } });
-    const top = el(document, "div", { className: "htop-row-top" });
+    const key = process.pid ?? "";
+    const opened = open.has(key);
+    const item = el(document, "li", { className: opened ? "htop-row is-open" : "htop-row", attrs: { "data-pid": key } });
+    const button = el(document, "button", {
+      className: "htop-row-open",
+      attrs: { type: "button", "data-action": "expand", "data-pid": key, "aria-expanded": String(opened) },
+    });
+    const top = el(document, "span", { className: "htop-row-top" });
     top.append(el(document, "span", {
       className: "htop-command",
       text: process.command ?? (process.pid ? `PID ${process.pid}` : "–"),
@@ -115,14 +123,15 @@ export function renderProcessList(document, screen) {
       top.append(figure);
     }
     const rest = screen.columns.filter((column) => !LARGE.has(column.title) && process.cells[column.title] !== undefined);
-    const small = el(document, "div", { className: "htop-row-detail" });
+    const small = el(document, "span", { className: "htop-row-detail" });
     for (const column of rest) {
       const cell = el(document, "span", { className: "htop-detail" });
       cell.append(el(document, "span", { className: "htop-detail-title", text: column.title }),
         el(document, "span", { className: "htop-detail-value", text: process.cells[column.title] }));
       small.append(cell);
     }
-    item.append(top, small);
+    button.append(top, small);
+    item.append(button);
     list.append(item);
   }
   return list;
@@ -226,6 +235,8 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
   let timer = null;
   let pending = null;
   let drawnCompact = null;
+  // The phone's rows opened to their whole command, by PID: kept across reads.
+  const openRows = new Set();
 
   function statusText() {
     if (error) return error;
@@ -250,16 +261,28 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
       return;
     }
     const parts = phone
-      ? [renderSummary(document, screen.meters), renderProcessList(document, screen)]
+      ? [renderSummary(document, screen.meters), renderProcessList(document, screen, { open: openRows })]
       : [renderMeters(document, screen.meters), renderProcessTable(document, screen)];
     if (!screen.processes.length) parts.push(el(document, "p", { className: "htop-empty", text: "No processes on htop's screen." }));
+    // the row that had the focus has it again after a redraw
+    const focused = document.activeElement?.getAttribute?.("data-action") === "expand"
+      ? document.activeElement.getAttribute("data-pid") : null;
     body.replaceChildren(...parts);
+    if (focused !== null) {
+      [...body.querySelectorAll(".htop-row-open")].find((row) => row.getAttribute("data-pid") === focused)?.focus();
+    }
   }
 
   root.addEventListener("click", (event) => {
     const target = event.target?.closest?.("[data-action]");
     if (!target || !root.contains?.(target)) return;
     if (target.dataset.action === "terminal") onViewInTerminal();
+    if (target.dataset.action === "expand") {
+      const pid = target.dataset.pid ?? "";
+      if (openRows.has(pid)) openRows.delete(pid);
+      else openRows.add(pid);
+      draw();
+    }
   });
 
   async function load() {

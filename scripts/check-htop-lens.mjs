@@ -139,6 +139,23 @@ try {
       const body = pane.locator(".htop-body");
       assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), "the view fits the width");
       await shot(page, "phone-htop");
+      // a long command is cut to the row; pressing the row shows all of it, wrapped
+      const longRow = pane.locator('.htop-row[data-pid="3799764"]');
+      const command = longRow.locator(".htop-command");
+      const cut = (node) => node.scrollWidth > node.clientWidth + 1;
+      assert.equal(await command.evaluate(cut), true, "the long command is cut while closed");
+      const closedHeight = await longRow.evaluate((row) => row.getBoundingClientRect().height);
+      await longRow.locator(".htop-row-open").click();
+      await page.waitForFunction(() => document.querySelector('.htop-row[data-pid="3799764"] .htop-row-open')?.getAttribute("aria-expanded") === "true");
+      assert.equal(await command.evaluate(cut), false, "the whole command shows once open");
+      assert.equal(await command.innerText(), "acme-db-backup --target /mnt/backup/acme 9999");
+      assert.ok(await longRow.evaluate((row) => row.getBoundingClientRect().height) > closedHeight, "the open row wraps");
+      // it stays open over the next read
+      await page.waitForTimeout(2_500);
+      assert.equal(await longRow.locator(".htop-row-open").getAttribute("aria-expanded"), "true");
+      assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), "the open row fits the width");
+      await longRow.scrollIntoViewIfNeeded();
+      await shot(page, "phone-htop-open");
     }
 
     // a new screen shows within a read or two
