@@ -155,11 +155,28 @@ try {
       assert.equal(await longRow.locator(".htop-row-open").getAttribute("aria-expanded"), "true");
       assert.ok(await body.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), "the open row fits the width");
       // scrolled away from the open row, which keeps the focus, the list stays where it is over the next read
-      const scroll = await body.evaluate((node) => { node.scrollTop = node.scrollHeight; return { top: node.scrollTop, room: node.scrollHeight - node.clientHeight }; });
+      const scroll = await body.evaluate((node) => {
+        const row = node.querySelector('.htop-row[data-pid="3799764"]');
+        const outOfView = () => {
+          const [box, item] = [node.getBoundingClientRect(), row.getBoundingClientRect()];
+          return item.bottom <= box.top || item.top >= box.bottom;
+        };
+        for (const top of [0, node.scrollHeight]) {
+          node.scrollTop = top;
+          if (outOfView()) break;
+        }
+        return { top: node.scrollTop, room: node.scrollHeight - node.clientHeight, outOfView: outOfView() };
+      });
       assert.ok(scroll.room > 0, "the phone's list scrolls");
+      assert.ok(scroll.outOfView, "the open row is scrolled out of view");
       assert.equal(await page.evaluate(() => document.activeElement?.closest(".htop-row")?.getAttribute("data-pid")), "3799764");
-      await page.waitForTimeout(2_500);
+      // the next read has the row at another CPU%, so the list is drawn again
+      shown = SCREENS.wide.replace(/(3799764 .*S) {3}0\.0/u, "$1  12.5");
+      assert.notEqual(shown, SCREENS.wide);
+      await page.waitForFunction(() => document.querySelector('.htop-row[data-pid="3799764"] .htop-figure-value')?.textContent === "12.5%", null, { timeout: 6_000 });
+      assert.equal(await page.evaluate(() => document.activeElement?.closest(".htop-row")?.getAttribute("data-pid")), "3799764", "the open row has the focus again");
       assert.equal(await body.evaluate((node) => node.scrollTop), scroll.top, "a redraw does not scroll back to the open row");
+      shown = SCREENS.wide;
       // in the page, not through a locator: a redraw every 2 s replaces the row
       await page.evaluate(() => document.querySelector('.htop-row[data-pid="3799764"]')?.scrollIntoView({ block: "nearest" }));
       await shot(page, "phone-htop-open");
