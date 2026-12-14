@@ -4,7 +4,7 @@ import { once } from "node:events";
 import WebSocket from "ws";
 import { createHerdrHttpServer } from "../src/http-server.mjs";
 import { PaneAttachments } from "../src/pane-attachments.mjs";
-import { MAX_WATCHED_CONVERSATIONS, MAX_WATCHED_PROMPTS } from "../src/terminal-websocket.mjs";
+import { MAX_WATCHED_CONVERSATIONS, MAX_WATCHED_PROMPTS, deliveredLedger } from "../src/terminal-websocket.mjs";
 
 async function fixture(context, overrides = {}, { attachments = null, prompts = null } = {}) {
   let output = "prompt";
@@ -24,7 +24,7 @@ async function fixture(context, overrides = {}, { attachments = null, prompts = 
   };
   const app = createHerdrHttpServer({
     csrfToken: "csrf",
-    auth: { required: true, hasValidSession: cookie => authenticated && cookie === "session=valid",
+    auth: { required: true, hasValidSession: cookie => authenticated && /^session=valid(;|$)/u.test(cookie ?? ""),
       hasValidLaunchToken: token => authenticated && token === "launch",
       onSessionsEnded: listener => { endedListeners.add(listener); return () => endedListeners.delete(listener); } },
     herdr: { async readPane() { return output; }, async sendText(paneId, text, options) { await record({ paneId, text, ...options }); },
@@ -38,8 +38,9 @@ async function fixture(context, overrides = {}, { attachments = null, prompts = 
   await once(app.server, "listening");
   context.after(() => new Promise(resolve => app.server.close(resolve)));
   const origin = `http://127.0.0.1:${app.server.address().port}`;
-  async function connect(auth = { type: "auth", csrf: "csrf", launchToken: "launch" }) {
-    const ws = new WebSocket(origin.replace("http", "ws") + "/api/terminal", { origin, headers: { Cookie: "session=valid" } });
+  async function connect(auth = { type: "auth", csrf: "csrf", launchToken: "launch" }, { signIn = null } = {}) {
+    const cookie = signIn ? `session=valid; herdr_session=${signIn}` : "session=valid";
+    const ws = new WebSocket(origin.replace("http", "ws") + "/api/terminal", { origin, headers: { Cookie: cookie } });
     const messages = [];
     const waiting = [];
     ws.on("error", () => {});
@@ -427,4 +428,72 @@ test("a key that is not a short string is refused", async context => {
   await client.wait(message => message.type === "ready");
   client.send({ type: "input", id: 1, paneId: "w1:p1", text: "x", key: 5 });
   await once(client.ws, "close");
+});
+
+test("a message left in the queue when its socket stopped is typed when sent again", async context => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const typed = [];
+  const app = await fixture(context, { async sendText(paneId, text) { typed.push(text); if (text === "one") await gate; } });
+  const first = await app.connect();
+  await first.wait(message => message.type === "ready");
+  first.send({ type: "input", id: 1, paneId: "w1:p1", text: "one", submit: true, key: "k-1" });
+  first.send({ type: "input", id: 2, paneId: "w1:p1", text: "two", submit: true, key: "k-2" });
+  while (typed.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  await new Promise(resolve => setTimeout(resolve, 30));
+  first.ws.close();
+  await once(first.ws, "close");
+  await new Promise(resolve => setTimeout(resolve, 30));
+  release();
+  const second = await app.connect();
+  await second.wait(message => message.type === "ready");
+  second.send({ type: "input", id: 1, paneId: "w1:p1", text: "two", submit: true, key: "k-2" });
+  await second.wait(message => message.type === "ack" && message.id === 1);
+  assert.deepEqual(typed, ["one", "two"]);
+});
+
+test("a key counts only with its sign-in, pane and words", async context => {
+  const typed = [];
+  const app = await fixture(context, { async sendText(paneId, text) { typed.push(`${paneId} ${text}`); } });
+  const a = await app.connect(undefined, { signIn: "alice" });
+  await a.wait(message => message.type === "ready");
+  a.send({ type: "input", id: 1, paneId: "w1:p1", text: "aaa", submit: true, key: "same" });
+  await a.wait(message => message.type === "ack" && message.id === 1);
+  // another pane, other words, another sign-in: each is typed
+  a.send({ type: "input", id: 2, paneId: "w1:p2", text: "aaa", submit: true, key: "same" });
+  await a.wait(message => message.type === "ack" && message.id === 2);
+  a.send({ type: "input", id: 3, paneId: "w1:p1", text: "bbb", submit: true, key: "same" });
+  await a.wait(message => message.type === "ack" && message.id === 3);
+  const b = await app.connect(undefined, { signIn: "bob" });
+  await b.wait(message => message.type === "ready");
+  b.send({ type: "input", id: 1, paneId: "w1:p1", text: "aaa", submit: true, key: "same" });
+  await b.wait(message => message.type === "ack" && message.id === 1);
+  // the same sign-in, pane and words: acknowledged, not typed again
+  const again = await app.connect(undefined, { signIn: "alice" });
+  await again.wait(message => message.type === "ready");
+  again.send({ type: "input", id: 1, paneId: "w1:p1", text: "aaa", submit: true, key: "same" });
+  await again.wait(message => message.type === "ack" && message.id === 1);
+  assert.deepEqual(typed, ["w1:p1 aaa", "w1:p2 aaa", "w1:p1 bbb", "w1:p1 aaa"]);
+});
+
+test("delivered messages are forgotten after a while or past a number, on their way or not", () => {
+  let clock = 0;
+  const ledger = deliveredLedger({ keepMs: 100, maxKeys: 2, now: () => clock });
+  const heard = [];
+  const first = ledger.remember("a");
+  first.waiting.push((ok) => heard.push(ok));
+  ledger.remember("b");
+  ledger.remember("c");
+  assert.equal(ledger.get("a"), null, "past the number, the oldest goes though still on its way");
+  assert.equal(ledger.size, 2);
+  ledger.settle(first, true, false);
+  assert.deepEqual(heard, [true], "its waiters still hear of it");
+  ledger.settle(first, false, false);
+  assert.deepEqual(heard, [true], "settled once");
+  clock = 101;
+  assert.equal(ledger.get("b"), null, "past the time, one still on its way goes too");
+  assert.equal(ledger.size, 0);
+  const failed = ledger.remember("d");
+  ledger.settle(failed, false, false);
+  assert.equal(ledger.get("d"), null, "a failed delivery is forgotten, so a copy is typed");
 });

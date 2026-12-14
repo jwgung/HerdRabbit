@@ -105,6 +105,7 @@ export function createKeyBar({
   });
 
   elements.terminalInput.addEventListener("input", syncComposerChoice);
+  elements.terminalInput.addEventListener("input", () => { unsentDraft = null; });
   elements.terminalInput.addEventListener("promptcardchange", syncComposerChoice);
 
   elements.inputForm.addEventListener("submit", async (event) => {
@@ -138,7 +139,9 @@ export function createKeyBar({
     let pending = null;
     try {
       if (text) {
-        const sent = await sendText(text, paneId);
+        const again = unsentDraft?.paneId === paneId && unsentDraft.text === text;
+        unsentDraft = null;
+        const sent = await sendText(text, paneId, { again });
         secret = sent?.secret === true;
         // An answer to a password prompt is never kept, nor left on show in the chat.
         if (!sent?.secret) pending = chatLens.pend(paneId, text);
@@ -156,6 +159,7 @@ export function createKeyBar({
       refreshAfterSubmission();
     } catch (error) {
       chatLens.unsent(paneId, pending);
+      unsentDraft = text ? { paneId, text } : null;
       setFeedback(error.message, true);
     } finally {
       window.clearTimeout(slowSending);
@@ -342,6 +346,10 @@ export function createKeyBar({
   const stoppingPanes = new Set();
   // A message on its way: Send waits for it.
   let composerSending = false;
+  // A message that failed and is still in the box as it was: sent again
+  // unchanged it is a retry (it may have arrived, and is not typed twice);
+  // anything typed in the box since makes it a new message.
+  let unsentDraft = null;
   // The mode a press started in, kept until its click: the agent's status
   // changing under the press must not turn a press on Send into Stop.
   let pressedSendMode = null;

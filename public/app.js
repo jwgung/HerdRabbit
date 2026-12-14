@@ -866,6 +866,8 @@ const {
   adoptMutationSnapshot: (...args) => adoptMutationSnapshot(...args),
   saveComposerDraft: (...args) => saveComposerDraft(...args),
   renameViewSplits: (...args) => renameViewSplits(...args),
+  // The rows' view split marks follow these (sidebar-rows.js, pane-views.js viewSplitMark).
+  navigationExtra: () => [viewSplit.id ?? null, viewSplit.tree ?? null, viewSplit.shown === true, viewSplits.list, desktopMedia.matches],
   showServerDetails: (...args) => showServerDetails(...args),
   showAiAccounts: (...args) => showAiAccounts(...args),
   openConnectPc: (...args) => openConnectPc(...args),

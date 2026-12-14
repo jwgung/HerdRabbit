@@ -15,8 +15,9 @@ export const RESUME_PONG_TIMEOUT_MS = 3_000;
 // How long a message waits for a socket that is reconnecting before it fails.
 export const SEND_QUEUE_MS = 5_000;
 export const ACK_TIMEOUT_MS = 10_000;
-// A message that may or may not have arrived (no acknowledgement came) is sent
-// again under its first key for this long, so the server delivers it once.
+// A message that may or may not have arrived (no acknowledgement came) keeps
+// its key this long: sent again as a retry ({ again: true }) under it, the
+// server delivers it once.
 export const UNCONFIRMED_KEEP_MS = 120_000;
 
 const DISCONNECTED = "Terminal disconnected. Unconfirmed input was not resent.";
@@ -27,7 +28,8 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
   onStatus = () => {}, onStatusesReady = () => {}, onStatusesUnavailable = () => {},
   WebSocketImpl = WebSocket, url = new URL("/api/terminal", location.href.replace(/^http/, "ws")),
   pingIntervalMs = PING_INTERVAL_MS, pongTimeoutMs = PONG_TIMEOUT_MS, resumePongTimeoutMs = RESUME_PONG_TIMEOUT_MS,
-  sendQueueMs = SEND_QUEUE_MS, ackTimeoutMs = ACK_TIMEOUT_MS, now = () => Date.now() }) {
+  sendQueueMs = SEND_QUEUE_MS, ackTimeoutMs = ACK_TIMEOUT_MS, unconfirmedKeepMs = UNCONFIRMED_KEEP_MS,
+  now = () => Date.now() }) {
   let socket = null;
   let ready = false;
   let wanted = null;
@@ -43,9 +45,6 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
   const queued = [];
   // Messages whose delivery is unknown, by what they say: { key, until }.
   const unconfirmed = new Map();
-  // Keys this page gives its messages, for the server to deliver each once.
-  const keyPrefix = Math.random().toString(36).slice(2, 10) + now().toString(36);
-  let nextKey = 0;
   // The heartbeat: whether this server answers pings, the timer that sends
   // them, and the one waiting for an answer.
   let pings = false;
@@ -87,18 +86,20 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
   function fingerprint(message) {
     return JSON.stringify([message.paneId, message.text, message.submit === true]);
   }
-  // A message with text gets a key; one whose delivery is still unknown keeps its first.
-  function keyFor(message) {
+  // A message with text gets a random key, for the server to deliver it once.
+  // A retry of one whose delivery is still unknown keeps that one's key; any
+  // other send is a new message, the same words or not.
+  function keyFor(message, again) {
     if (typeof message.text !== "string") return undefined;
-    const known = unconfirmed.get(fingerprint(message));
+    const known = again ? unconfirmed.get(fingerprint(message)) : null;
     if (known && known.until > now()) return known.key;
-    nextKey += 1;
-    return `${keyPrefix}-${nextKey}`;
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
   function markUnconfirmed(message) {
     if (!message?.key) return;
     for (const [print, item] of unconfirmed) if (item.until <= now()) unconfirmed.delete(print);
-    unconfirmed.set(fingerprint(message), { key: message.key, until: now() + UNCONFIRMED_KEEP_MS });
+    unconfirmed.set(fingerprint(message), { key: message.key, until: now() + unconfirmedKeepMs });
   }
   function rejectPending(error) {
     for (const item of pending.values()) { clearTimeout(item.timer); markUnconfirmed(item.message); item.reject(error); }
@@ -368,11 +369,11 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
     latest(paneId, lines) { return snapshot?.paneId === paneId && snapshot.requestedLines === lines ? snapshot : null; },
     // Sent now, or, while the socket reconnects, once it is ready if that is
     // within sendQueueMs. A message with text carries a key the server
-    // delivers once, so one sent again after no acknowledgement came is not
-    // typed twice.
-    send(item, { waitForAck = true } = {}) {
+    // delivers once; `again` says this is the same message sent again after
+    // no acknowledgement came, so it is not typed twice.
+    send(item, { waitForAck = true, again = false } = {}) {
       const message = { type: "input", ...item };
-      const key = keyFor(message);
+      const key = keyFor(message, again);
       if (key) message.key = key;
       if (ready && socket?.readyState === WebSocketImpl.OPEN) return dispatch(message, waitForAck);
       if (suspended) return Promise.reject(new Error(connectionState.state === "signed-out" ? "Sign in again to send." : RECONNECTING));

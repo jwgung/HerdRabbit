@@ -78,7 +78,9 @@ export function outputPollingDecision({
 // page's own marks on them (selection, completions seen, folds, renames, menus,
 // the page's connection). Two equal keys draw the same tree, so the snapshot
 // read every few seconds redraws the sidebar only when this changes.
-export function navigationKey({ snapshot = {}, state = {} } = {}) {
+// `extra`: what else the rows show that is not in state, such as the view
+// split marks (the page's view splits and whether one is on screen).
+export function navigationKey({ snapshot = {}, state = {}, extra = null } = {}) {
   const list = (value) => (value instanceof Map || value instanceof Set ? [...value] : value ?? null);
   return JSON.stringify([
     snapshot.servers ?? null, snapshot.herdr_sessions ?? null, snapshot.workspaces ?? null,
@@ -89,7 +91,7 @@ export function navigationKey({ snapshot = {}, state = {} } = {}) {
     list(state.collapsedWorkspaceIds), list(state.collapsedGroupIds), list(state.expandedSplitTabIds),
     state.editingWorkspaceId ?? null, state.editingTabId ?? null, state.editingServerId ?? null,
     state.openActionMenuId ?? null, state.mutationBusy === true, state.connectPcAvailable === true,
-    state.connection ?? null,
+    state.connection ?? null, extra,
   ]);
 }
 

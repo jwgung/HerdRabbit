@@ -191,7 +191,7 @@ export function createNavigation(deps) {
       return;
     }
     deps.navigationRedrawHeld = false;
-    const key = navigationKey({ snapshot: state.snapshot || {}, state });
+    const key = navigationKey({ snapshot: state.snapshot || {}, state, extra: deps.navigationExtra?.() ?? null });
     // A redraw put off is owed: what is on screen is not what drawnKey says.
     const decision = sidebarRedraw({
       shown: evenShut || (deps.sidebarShown?.() ?? true), ifChanged, key, drawnKey: redrawDeferred ? null : drawnKey,

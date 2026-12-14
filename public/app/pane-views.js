@@ -822,6 +822,15 @@ export function createPaneViews(deps) {
   let paneTabIds = null;
   // The strip the find bar's clearance was measured under (null: no tabs).
   let clearanceMeasuredFor = null;
+  // A strip that changes height (the window resized, the font size changed)
+  // moves the find bar with it, from the size the observer reports.
+  if (typeof ResizeObserver === "function" && elements.paneTabs) {
+    new ResizeObserver(([entry]) => {
+      const height = entry?.borderBoxSize?.[0]?.blockSize ?? entry?.contentRect.height ?? 0;
+      if (elements.paneTabs.hidden || !height) return;
+      elements.terminalStage.style.setProperty("--pane-tabs-clearance", `${height + 8}px`);
+    }).observe(elements.paneTabs);
+  }
   attachPaneSwipe(elements.terminalStage, {
     paneIds: () => paneTabIds,
     selectedPaneId: () => state.selectedPaneId,

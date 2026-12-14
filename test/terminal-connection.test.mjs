@@ -403,7 +403,7 @@ test("a message sent while the socket reconnects waits for it, and fails if it d
   connection.pause();
 });
 
-test("a message sent again after it was not confirmed keeps its key; another message gets its own", async () => {
+test("a retry of a message that was not confirmed keeps its key; a new send of the same words gets its own", async () => {
   const { sockets, Socket } = deadLinkSockets();
   const connection = terminalConnection({ WebSocketImpl: Socket, url: "ws://x", credentials: () => ({}), onOutput() {},
     onDisconnect() {}, onAuthenticationRequired() {}, ackTimeoutMs: 20 });
@@ -412,20 +412,41 @@ test("a message sent again after it was not confirmed keeps its key; another mes
   sockets[0].dead = true;
   await assert.rejects(connection.send({ paneId: "w1:p1", text: "deploy", submit: true }));
   const first = sockets[0].sent.find((message) => message.type === "input");
+  assert.match(first.key, /^[0-9a-f]{32}$/u, "a random key");
   readyUp(sockets[1]);
-  const again = connection.send({ paneId: "w1:p1", text: "deploy", submit: true });
-  const second = sockets[1].sent.find((message) => message.type === "input");
-  assert.equal(second.key, first.key, "the same key: the server types it once");
-  sockets[1].receive({ type: "ack", id: second.id });
+  const inputs = () => sockets[1].sent.filter((message) => message.type === "input");
+  const fresh = connection.send({ paneId: "w1:p1", text: "deploy", submit: true });
+  assert.notEqual(inputs().at(-1).key, first.key, "sent anew (typed again on purpose): a new message");
+  sockets[1].receive({ type: "ack", id: inputs().at(-1).id });
+  await fresh;
+  const again = connection.send({ paneId: "w1:p1", text: "deploy", submit: true }, { again: true });
+  assert.equal(inputs().at(-1).key, first.key, "a retry: the same key, so the server types it once");
+  sockets[1].receive({ type: "ack", id: inputs().at(-1).id });
   await again;
-  const other = connection.send({ paneId: "w1:p1", text: "deploy", submit: true });
-  const third = sockets[1].sent.filter((message) => message.type === "input").at(-1);
-  assert.notEqual(third.key, first.key, "once confirmed, the same words again are a new message");
-  sockets[1].receive({ type: "ack", id: third.id });
-  await other;
+  const after = connection.send({ paneId: "w1:p1", text: "deploy", submit: true }, { again: true });
+  assert.notEqual(inputs().at(-1).key, first.key, "once confirmed, it is not known again");
+  sockets[1].receive({ type: "ack", id: inputs().at(-1).id });
+  await after;
   const keys = connection.send({ paneId: "w1:p1", keys: ["esc"] });
   assert.equal(sockets[1].sent.at(-1).key, undefined, "keys carry no key");
   sockets[1].receive({ type: "ack", id: sockets[1].sent.at(-1).id });
   await keys;
+  connection.pause();
+});
+
+test("an unconfirmed message's key is kept only for a while", async () => {
+  let clock = 0;
+  const { sockets, Socket } = deadLinkSockets();
+  const connection = terminalConnection({ WebSocketImpl: Socket, url: "ws://x", credentials: () => ({}), onOutput() {},
+    onDisconnect() {}, onAuthenticationRequired() {}, ackTimeoutMs: 20, unconfirmedKeepMs: 1_000, now: () => clock });
+  connection.hold();
+  readyUp(sockets[0]);
+  sockets[0].dead = true;
+  await assert.rejects(connection.send({ paneId: "w1:p1", text: "deploy", submit: true }));
+  const first = sockets[0].sent.find((message) => message.type === "input");
+  readyUp(sockets[1]);
+  clock = 1_001;
+  void connection.send({ paneId: "w1:p1", text: "deploy", submit: true }, { again: true }).catch(() => {});
+  assert.notEqual(sockets[1].sent.filter((message) => message.type === "input").at(-1).key, first.key);
   connection.pause();
 });

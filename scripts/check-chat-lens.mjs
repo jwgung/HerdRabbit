@@ -13,7 +13,7 @@ import { PaneAttachments } from "../src/pane-attachments.mjs";
 import { claudeProjectDir } from "../src/conversation/claude.mjs";
 import { ConversationService } from "../src/conversation/service.mjs";
 import { localTranscriptStore } from "../src/conversation/stores.mjs";
-import { showLens, waitForLensSwitch } from "./header-controls.mjs";
+import { showLens, waitForLensSwitch, terminalShows as terminalShowsIn } from "./header-controls.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 
 const SESSION = "0d3f6c1e-8a3b-4c55-9d2e-6f7a8b9c0d1e";
@@ -127,19 +127,7 @@ try {
     // socket brought.
     const received = [];
     page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => received.push(String(payload))));
-    const terminalShows = async (text, timeout = 30_000) => {
-      const deadline = Date.now() + timeout;
-      for (;;) {
-        const shown = await page.evaluate((wanted) => {
-          const terminal = document.querySelector("#terminal-xterm");
-          if (!terminal?.checkVisibility()) return null;
-          return terminal.querySelector(".xterm-rows")?.textContent.replace(/\u00a0/gu, " ").includes(wanted) ?? false;
-        }, text);
-        if (shown === true || (shown === null && received.some((payload) => payload.includes(text)))) return;
-        if (Date.now() > deadline) throw new Error(`the terminal never showed ${JSON.stringify(text)}`);
-        await page.waitForTimeout(50);
-      }
-    };
+    const terminalShows = (text, timeout) => terminalShowsIn(page, received, text, timeout);
     const shows = (text) => terminalShows(text);
     const lens = () => page.locator(".terminal-stage").getAttribute("data-lens");
     const expectScrollBottoms = async (wanted, message) => {

@@ -437,9 +437,10 @@ export function createSelection(deps) {
     void refreshTerminal();
   }
 
-  async function sendText(text, paneId = state.selectedPaneId) {
+  // `again`: the same message sent again after it was not confirmed (see key-bar.js).
+  async function sendText(text, paneId = state.selectedPaneId, { again = false } = {}) {
     if (!paneId) throw new Error("Select a pane first.");
-    return deps.terminalStream.send({ paneId, text, submit: true });
+    return deps.terminalStream.send({ paneId, text, submit: true }, { again });
   }
 
   async function sendKeys(keys, paneId = state.selectedPaneId, { stop = false } = {}) {
