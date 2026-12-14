@@ -350,7 +350,13 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     term.onSelectionChange(() => { copyBar.hidden = !term.hasSelection() || Boolean(selecting); });
     host.addEventListener("contextmenu", (event) => { if (selecting || term.hasSelection()) event.preventDefault(); });
     const type = (data) => {
-      if (!paneId || !ready || held) return;
+      // A mirror is read-only to keystrokes, and a held pane says so itself.
+      if (!paneId || held || mirrored) return;
+      // Not attached yet, or again after a reconnect: the typing goes nowhere, and is said to.
+      if (!ready) {
+        setState({ dropped: true });
+        return;
+      }
       onViewMoved();
       // A socket that dropped has not told this pane yet: say the typing was lost.
       if (!connection.ptyInput(paneId, data)) {

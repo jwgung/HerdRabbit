@@ -670,9 +670,12 @@ function setConnection(kind, text) {
   heading.setAttribute("aria-label", heading.title);
 }
 
-function setFeedback(text, isError = false) {
+// `shown`: progress (not an error) that is put on screen, not only announced.
+function setFeedback(text, isError = false, { shown = false } = {}) {
   elements.actionFeedback.textContent = text;
   elements.actionFeedback.dataset.error = String(isError);
+  if (shown) elements.actionFeedback.dataset.shown = "true";
+  else delete elements.actionFeedback.dataset.shown;
 }
 const {
   closeSettings, syncSettings, updatePanel, renderNotificationItem, syncPushSubscription,

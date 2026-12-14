@@ -12,6 +12,9 @@ import { numberedChoice } from "../chat/prompt-card.js?v=1.4.72";
 // modifiers' pane and the phone keyboard's state are app.js's own `let`s
 // (other parts of the page assign them), so this reads and assigns them
 // through the getters and setters it is given.
+// "Sending…" is put on screen once a message has been on its way this long.
+export const SENDING_SHOWN_AFTER_MS = 2_000;
+
 export function createKeyBar({
   state,
   elements,
@@ -121,6 +124,11 @@ export function createKeyBar({
     composerSending = true;
     syncSendButton();
     setFeedback("Sending…");
+    // Said only to a screen reader at first; on screen once it takes a while
+    // (a socket reconnecting holds the message for a few seconds).
+    const slowSending = window.setTimeout(() => {
+      if (elements.actionFeedback?.textContent === "Sending…") setFeedback("Sending…", false, { shown: true });
+    }, SENDING_SHOWN_AFTER_MS);
     // The Chat lens shows the message on its way and goes to the end at once.
     // The text itself shows only once the server says it was no password answer.
     let delivered = false;
@@ -150,6 +158,7 @@ export function createKeyBar({
       chatLens.unsent(paneId, pending);
       setFeedback(error.message, true);
     } finally {
+      window.clearTimeout(slowSending);
       if (paneId) releaseComposerDraft(paneId, { sent: delivered, text, secret });
       composerSending = false;
       // On a desktop the composer gets focus back after a click on Send, to

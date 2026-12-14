@@ -365,3 +365,66 @@ test("one socket watches the prompt cards and conversations of a split's every C
   await new Promise(resolve => setTimeout(resolve, 50));
   assert.equal(client.messages.filter(message => message.type === "conversation-unavailable").length, 1);
 });
+
+test("the server says it answers pings, and answers each", async context => {
+  const app = await fixture(context);
+  const client = await app.connect();
+  const ready = await client.wait(message => message.type === "ready");
+  assert.equal(ready.ping, true);
+  client.send({ type: "ping", id: 7 });
+  assert.equal((await client.wait(message => message.type === "pong")).id, 7);
+});
+
+test("a message sent again under its key, on another socket, is typed once and acknowledged on both", async context => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const typed = [];
+  const app = await fixture(context, { async sendText(paneId, text) { typed.push(text); await gate; } });
+  // The first copy: its socket is let go before the slow delivery ends.
+  const first = await app.connect();
+  await first.wait(message => message.type === "ready");
+  first.send({ type: "input", id: 1, paneId: "w1:p1", text: "deploy", submit: true, key: "page-1" });
+  while (typed.length === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  first.ws.close();
+  await once(first.ws, "close");
+  // The page sends it again on a new socket while the first is still on its way.
+  const second = await app.connect();
+  await second.wait(message => message.type === "ready");
+  second.send({ type: "input", id: 1, paneId: "w1:p1", text: "deploy", submit: true, key: "page-1" });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(second.messages.some(message => message.type === "ack"), false, "not acknowledged before it is delivered");
+  release();
+  await second.wait(message => message.type === "ack" && message.id === 1);
+  // Once more, after it was delivered: acknowledged at once.
+  second.send({ type: "input", id: 2, paneId: "w1:p1", text: "deploy", submit: true, key: "page-1" });
+  await second.wait(message => message.type === "ack" && message.id === 2);
+  // Another key is another message.
+  second.send({ type: "input", id: 3, paneId: "w1:p1", text: "deploy", submit: true, key: "page-2" });
+  await second.wait(message => message.type === "ack" && message.id === 3);
+  assert.deepEqual(typed, ["deploy", "deploy"]);
+  assert.equal(app.requests.length, 2, "a request noted per delivery, not per copy");
+});
+
+test("a copy of a message whose delivery failed is typed", async context => {
+  let fail = true;
+  const typed = [];
+  const app = await fixture(context, { async sendText(paneId, text) { typed.push(text); if (fail) throw new Error("Herdr is down"); } });
+  const first = await app.connect();
+  await first.wait(message => message.type === "ready");
+  first.send({ type: "input", id: 1, paneId: "w1:p1", text: "again", submit: true, key: "page-9" });
+  await once(first.ws, "close");
+  fail = false;
+  const second = await app.connect();
+  await second.wait(message => message.type === "ready");
+  second.send({ type: "input", id: 1, paneId: "w1:p1", text: "again", submit: true, key: "page-9" });
+  await second.wait(message => message.type === "ack" && message.id === 1);
+  assert.deepEqual(typed, ["again", "again"]);
+});
+
+test("a key that is not a short string is refused", async context => {
+  const app = await fixture(context);
+  const client = await app.connect();
+  await client.wait(message => message.type === "ready");
+  client.send({ type: "input", id: 1, paneId: "w1:p1", text: "x", key: 5 });
+  await once(client.ws, "close");
+});

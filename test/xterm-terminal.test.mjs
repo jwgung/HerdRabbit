@@ -153,6 +153,7 @@ test("typing waits for the attach, a held pane does not take it, and a lost keys
   const { view, sent, receive, states, term } = setup();
   view.show("a");
   term().type("early");
+  assert.equal(states.at(-1)?.dropped, true, "typing before the attach is ready is said to be lost");
   receive({ type: "input-ready", pane_id: "a" });
   term().type("ls\r");
   receive({ type: "attach-held", pane_id: "a" });
@@ -245,8 +246,11 @@ test("typing while the socket reconnects is reported, and waits for the pane to 
   term().type("lost");
   assert.equal(states.at(-1).dropped, true);
   connection.online = true;
+  const before = states.length;
   term().type("still waiting");
   assert.ok(!sent.some(([kind]) => kind === "input"), "nothing until the pane is ready again");
+  assert.equal(states.at(-1).dropped, true, "and said again");
+  assert.ok(states.length > before);
   reconnect();
   receive({ type: "input-ready", pane_id: "a" });
   term().type("ok");
