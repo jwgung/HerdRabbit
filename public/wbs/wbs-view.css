@@ -332,6 +332,7 @@ button.wbs-gantt-label:hover {
 
 .wbs-plan-open {
   flex: 0 1 auto;
+  min-width: 4em;
   min-height: 28px;
   font-weight: 600;
 }
@@ -737,6 +738,44 @@ button.wbs-gantt-label:hover {
 .wbs-link {
   color: var(--accent);
 }
+
+/* "#12" and "PR #34 Merged" beside a Task's name: small, never squeezing the name out */
+/* In a tight row the numbers are cut short with the name (which keeps a few letters). */
+.wbs-refs {
+  flex: 0 1 auto;
+  min-width: 3em;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wbs-gantt-label .wbs-refs {
+  flex: 0 0 auto;
+}
+
+.wbs-ref + .wbs-ref {
+  margin-left: var(--space-1-5);
+}
+
+.wbs-ref {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+a.wbs-ref.is-issue {
+  color: var(--accent);
+}
+
+a.wbs-ref:hover {
+  text-decoration: underline;
+}
+
+.wbs-ref.is-pr.tone-done { color: var(--wbs-done); }
+.wbs-ref.is-pr.tone-run { color: var(--wbs-run); }
+.wbs-ref.is-pr.tone-stop { color: var(--wbs-stop); }
 
 .wbs-step-row {
   width: 100%;

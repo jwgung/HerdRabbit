@@ -11,7 +11,7 @@
 // lens places it where a conversation would go.
 import {
   blockerText, clockText, currentStep, formatMinutes, ganttRange, isActiveTask, lifecycleLabel, placeSpan,
-  stepMinutes, stepSegments, stepStateLabel, stepSymbol, stepTone, storyGroups, taskAttention, taskLink,
+  stepMinutes, stepSegments, stepStateLabel, stepSymbol, stepTone, storyGroups, taskAttention, taskIssueNumber, taskLink, taskPullRequest,
   taskProgress, taskSpan, taskSteps, taskTitle, taskTone, timeTicks, viewRange, widthLabel, nextWidth,
 } from "./wbs-model.js?v=1.4.72";
 
@@ -87,6 +87,25 @@ function storyHeading(document, story, tag = "h3") {
   return heading;
 }
 
+// "#12" and "PR #34 Merged" for a Task, small. As links (the issue's, the pull
+// request's) where the row is not itself a button; as plain text inside one.
+// Nothing for a Task without them (older plan-status output has no pull_request).
+function taskRefs(document, task, { links = true } = {}) {
+  const refs = el(document, "span", { className: "wbs-refs" });
+  let count = 0;
+  const issue = taskIssueNumber(task);
+  const pr = taskPullRequest(task);
+  const add = (className, label, href, title) => {
+    const tag = links && href ? "a" : "span";
+    const node = el(document, tag, { className, text: label, attrs: { href: tag === "a" ? href : null, target: tag === "a" ? "_blank" : null, rel: tag === "a" ? "noopener noreferrer" : null, title } });
+    refs.append(node);
+    count += 1;
+  };
+  if (issue !== null) add("wbs-ref is-issue", `#${issue}`, taskLink(task), `Issue #${issue}`);
+  if (pr) add(`wbs-ref is-pr tone-${pr.tone}`, `PR #${pr.number}${pr.label ? ` ${pr.label}` : ""}`, pr.url, `Pull request #${pr.number}${pr.label ? `, ${pr.label.toLowerCase()}` : ""}`);
+  return count ? refs : null;
+}
+
 // A Task row's head: the arrow folds its Steps, the name opens its plan.
 function taskHead(document, task, expanded) {
   const toggle = el(document, "button", {
@@ -96,7 +115,8 @@ function taskHead(document, task, expanded) {
   });
   const plan = el(document, "button", { className: "wbs-plan-open", attrs: { type: "button", "data-action": "plan", "data-key": task.key } });
   plan.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
-  return [toggle, plan];
+  const refs = taskRefs(document, task);
+  return refs ? [toggle, plan, refs] : [toggle, plan];
 }
 
 function percent(fraction) {
@@ -253,6 +273,8 @@ export function renderCards(document, tasks) {
       const card = el(document, "button", { className: `wbs-card tone-${taskTone(task)}`, attrs: { type: "button", "data-action": "task", "data-key": task.key } });
       const top = el(document, "span", { className: "wbs-card-top" });
       top.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
+      const cardRefs = taskRefs(document, task, { links: false });
+      if (cardRefs) top.append(cardRefs);
       if (!isActiveTask(task) && lifecycleLabel(task)) top.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       const current = currentStep(task);
       const now = el(document, "span", { className: "wbs-card-current" });
@@ -290,7 +312,10 @@ export function renderTaskSteps(document, task, { back = "Tasks", plan = false }
   meta.append(el(document, "span", { className: "wbs-count", text: `${taskProgress(task).text} steps done` }));
   if (lifecycleLabel(task)) meta.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
   const link = taskLink(task);
-  if (link) meta.append(el(document, "a", { className: "wbs-link", text: "Issue", attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
+  const issueNumber = taskIssueNumber(task);
+  if (link) meta.append(el(document, "a", { className: "wbs-link", text: issueNumber === null ? "Issue" : `Issue #${issueNumber}`, attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
+  const pullRequest = taskPullRequest(task);
+  if (pullRequest) meta.append(el(document, pullRequest.url ? "a" : "span", { className: `wbs-link wbs-ref is-pr tone-${pullRequest.tone}`, text: `PR #${pullRequest.number}${pullRequest.label ? ` ${pullRequest.label}` : ""}`, attrs: pullRequest.url ? { href: pullRequest.url, target: "_blank", rel: "noopener noreferrer" } : {} }));
   head.append(meta, stageBar(document, task));
   const intent = textOf(task.intent);
   if (intent) head.append(el(document, "p", { className: "wbs-intent", text: intent }));
@@ -390,6 +415,8 @@ export function renderStoryPlan(document, story, tasks, { back = null, close = f
     const top = el(document, "span", { className: "wbs-plan-item-top" });
     top.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }),
       el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
+    const itemRefs = taskRefs(document, task, { links: false });
+    if (itemRefs) top.append(itemRefs);
     if (lifecycleLabel(task)) top.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
     button.append(top);
     const intent = textOf(task.intent);
@@ -435,7 +462,10 @@ export function renderTaskPlan(document, task, { back = null, close = false } = 
   meta.append(el(document, "span", { className: "wbs-count", text: `${taskProgress(task).text} steps done` }));
   if (lifecycleLabel(task)) meta.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
   const link = taskLink(task);
-  if (link) meta.append(el(document, "a", { className: "wbs-link", text: "Issue", attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
+  const issueNumber = taskIssueNumber(task);
+  if (link) meta.append(el(document, "a", { className: "wbs-link", text: issueNumber === null ? "Issue" : `Issue #${issueNumber}`, attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
+  const pullRequest = taskPullRequest(task);
+  if (pullRequest) meta.append(el(document, pullRequest.url ? "a" : "span", { className: `wbs-link wbs-ref is-pr tone-${pullRequest.tone}`, text: `PR #${pullRequest.number}${pullRequest.label ? ` ${pullRequest.label}` : ""}`, attrs: pullRequest.url ? { href: pullRequest.url, target: "_blank", rel: "noopener noreferrer" } : {} }));
   box.append(meta);
   const section = (heading, body) => {
     const part = el(document, "section", { className: "wbs-section" });
