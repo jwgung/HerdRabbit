@@ -192,11 +192,18 @@ export function renderGantt(document, tasks, { now, open = new Set(), selected =
     for (const task of group.tasks) {
       const expanded = open.has(task.key);
       const row = el(document, "div", { className: `wbs-gantt-row is-task tone-${taskTone(task)}` });
-      const label = el(document, "div", { className: "wbs-gantt-label wbs-task-line" });
+      const label = el(document, "div", { className: "wbs-gantt-label wbs-task-line is-task-label" });
       label.append(...taskHead(document, task, expanded), el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
       if (!isActiveTask(task) && lifecycleLabel(task)) label.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       // the Step each flag is on shows in its own row
       label.append(attentionBadges(document, task, { withStep: false }));
+      // too narrow for the badges (see the CSS): a dot, and the flags in the row's title
+      const flags = taskAttention(task);
+      if (flags.length) {
+        const words = [...new Set(flags.map((item) => item.label))].join(", ");
+        label.setAttribute("title", words);
+        label.append(el(document, "span", { className: `wbs-attention-dot${flags.some((item) => item.tone === "danger") ? " is-danger" : ""}`, attrs: { "aria-label": words } }));
+      }
       const track = el(document, "div", { className: "wbs-track" });
       const span = taskSpan(task, now);
       const place = span && placeSpan(range, span.start, span.end);

@@ -180,6 +180,35 @@ body[data-lens-view="wbs"] .input-composer {
   flex-wrap: nowrap;
 }
 
+/* A Task row that is too narrow for its flag badges shows a dot instead (the
+   row's title and the Step rows and plan have the flags). */
+.wbs-gantt-label.is-task-label {
+  container-type: inline-size;
+}
+
+.wbs-attention-dot {
+  display: none;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wbs-run);
+}
+
+.wbs-attention-dot.is-danger {
+  background: var(--wbs-stop);
+}
+
+@container (max-width: 560px) {
+  .wbs-gantt-label .wbs-badges {
+    display: none;
+  }
+
+  .wbs-attention-dot {
+    display: inline-block;
+  }
+}
+
 .wbs-story {
   margin: 0;
   color: var(--workspace-heading);
@@ -332,7 +361,7 @@ button.wbs-gantt-label:hover {
 
 .wbs-plan-open {
   flex: 0 1 auto;
-  min-width: 4em;
+  min-width: 8em;
   min-height: 28px;
   font-weight: 600;
 }
@@ -740,22 +769,14 @@ button.wbs-gantt-label:hover {
 }
 
 /* "#12" and "PR #34 Merged" beside a Task's name: small, never squeezing the name out */
-/* In a tight row the numbers are cut short with the name (which keeps a few letters). */
+/* The numbers are never hidden or cut: the name gives way first (down to about 8em),
+   and in a gantt row the flag badges before that (see .wbs-attention-dot). */
 .wbs-refs {
-  flex: 0 20 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   display: inline-block;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: var(--font-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-
-/* In a gantt row the numbers give way first, before the Task's name. */
-.wbs-gantt-label .wbs-refs {
-  flex: 0 20 auto;
-  min-width: 0;
 }
 
 /* The state of a pull request in the Story plan's rows stays on one line. */

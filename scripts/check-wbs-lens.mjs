@@ -139,6 +139,23 @@ try {
       // the numbers give way before a Task's name does: every name keeps room for a few words
       const nameWidths = await pane.locator(".wbs-gantt-row.is-task .wbs-plan-open").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
       assert.ok(nameWidths.every((width) => width >= 100), `name widths ${nameWidths}`);
+      // the numbers are never hidden: every Task row with an issue or pull request shows them, with width
+      for (const view of ["gantt", "table"]) {
+        if (view === "table") { await pane.locator('.settings-choice[data-mode="table"]').click(); await pane.locator(".wbs-table").waitFor({ state: "visible" }); }
+        const rows = await pane.locator(view === "gantt" ? ".wbs-gantt-row.is-task" : ".wbs-table tbody tr.is-task").evaluateAll((nodes, which) => nodes.map((row) => ({
+          key: row.querySelector("[data-key]")?.dataset.key,
+          refs: [...row.querySelectorAll(".wbs-ref")].map((ref) => { const box = ref.getBoundingClientRect(); const clip = ref.closest(which === "gantt" ? ".wbs-gantt-label" : "th").getBoundingClientRect(); return { text: ref.textContent, width: box.width, inside: box.right <= clip.right + 1 && getComputedStyle(ref).visibility !== "hidden" && getComputedStyle(ref.parentElement).display !== "none" }; }),
+        })), view);
+        assert.equal(rows.length, list.length);
+        for (const row of rows) {
+          const task = moved.find((item) => item.key === row.key);
+          const want = (/\/issues\/\d+/u.test(task.task?.issue_url ?? "") ? 1 : 0) + (task.pull_request ? 1 : 0);
+          assert.equal(row.refs.length, want, `${view} ${row.key} refs`);
+          for (const ref of row.refs) assert.ok(ref.width > 0 && ref.inside, `${view} ${row.key} shows ${ref.text}: ${JSON.stringify(ref)}`);
+        }
+        if (view === "table") await pane.locator('.settings-choice[data-mode="gantt"]').click();
+        await pane.locator(view === "gantt" ? ".wbs-gantt" : ".wbs-gantt").waitFor({ state: "visible" });
+      }
       await shot(page, "desktop-gantt");
       // the gantt's time: zoom in, move earlier, a key, back to automatic
       const width = pane.locator(".wbs-zoom-width");
