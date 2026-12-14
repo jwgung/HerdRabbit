@@ -39,6 +39,7 @@ class Terminal {
         querySelectorAll: () => [],
       }),
       dispatchEvent: () => true,
+      addEventListener: (type, listener) => { if (type === "webglcontextlost") this.contextLostListeners = [...(this.contextLostListeners ?? []), listener]; },
     };
   }
   loadAddon(addon) { addon.activate?.(this); addon.term = this; }
@@ -114,6 +115,11 @@ function setup({ xtermExtra = {}, ...options } = {}) {
     execCommand: (command) => { ownerDocument.executed.push(command); return ownerDocument.copyWorks; },
     executed: [],
     copyWorks: true,
+    hidden: false,
+    visibilityListeners: new Set(),
+    addEventListener(type, listener) { if (type === "visibilitychange") this.visibilityListeners.add(listener); },
+    removeEventListener(type, listener) { if (type === "visibilitychange") this.visibilityListeners.delete(listener); },
+    setHidden(hidden) { this.hidden = hidden; for (const listener of [...this.visibilityListeners]) listener(); },
   };
   const host = {
     ...element(), ownerDocument,
@@ -857,7 +863,98 @@ test("a page gives WebGL to only so many terminals, and one let go makes room", 
   assert.equal(views.filter(({ view }) => view.renderer === "webgl").length, MAX_WEBGL_TERMINALS);
   assert.equal(views.at(-1).view.renderer, "dom");
   views[0].view.dispose();
-  views.at(-1).view.refit();
-  assert.equal(views.at(-1).view.renderer, "webgl");
+  assert.equal(views.at(-1).view.renderer, "webgl", "the one waiting takes the context given back");
+  views[1].view.show(null);
+  const late = setupWebgl();
+  late.view.show("late");
+  assert.equal(late.view.renderer, "webgl", "a hidden terminal's context goes to the next shown");
+  late.view.dispose();
   for (const { view } of views) view.dispose();
+});
+
+test("a hidden terminal gives its WebGL context back, not as a loss, and takes one again when shown", () => {
+  const { view, addons } = setupWebgl();
+  view.show("a");
+  for (let round = 0; round < 3; round += 1) {
+    view.show(null);
+    assert.equal(addons.at(-1).disposed, true, "let go while hidden");
+    assert.equal(view.renderer, "dom");
+    view.show("a");
+    assert.equal(view.renderer, "webgl", "WebGL again once shown, however often");
+  }
+  assert.equal(addons.length, 4);
+  view.dispose();
+
+  // Hidden terminals hold none of the page's contexts: a page of more
+  // terminals than that, most of them put away, still draws the shown ones with WebGL.
+  const views = [];
+  for (let index = 0; index < MAX_WEBGL_TERMINALS; index += 1) {
+    const made = setupWebgl();
+    made.view.show(`p${index}`);
+    made.view.show(null);
+    views.push(made);
+  }
+  const shown = setupWebgl();
+  shown.view.show("q");
+  assert.equal(shown.view.renderer, "webgl");
+  shown.view.dispose();
+  for (const { view: other } of views) other.dispose();
+
+  // A mirror put away lets go too.
+  const mirror = setupWebgl();
+  mirror.view.mirror("m", "text");
+  assert.equal(mirror.view.renderer, "webgl");
+  mirror.view.show(null);
+  assert.equal(mirror.view.renderer, "dom");
+  mirror.view.dispose();
+});
+
+test("WebGL that was due while the page was in the background starts when the page comes back", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { view, addons, ownerDocument } = setupWebgl();
+  ownerDocument.hidden = true;
+  view.show("a");
+  assert.equal(addons.length, 0, "not while the page is hidden");
+  ownerDocument.setHidden(false);
+  assert.equal(view.renderer, "webgl", "the page coming back starts it");
+  // A retry that falls due in the background waits for the page too.
+  addons[0].lose();
+  ownerDocument.setHidden(true);
+  context.mock.timers.tick(WEBGL_RETRY_MS);
+  assert.equal(addons.length, 1);
+  ownerDocument.setHidden(false);
+  assert.equal(addons.length, 2);
+  assert.equal(view.renderer, "webgl");
+  view.dispose();
+  assert.equal(ownerDocument.visibilityListeners.size, 0, "a terminal let go stops listening");
+});
+
+test("the canvas losing its context goes to the DOM at once, without the addon's 3 s wait", () => {
+  const { view, addons, term } = setupWebgl();
+  view.show("a");
+  for (const listener of term().contextLostListeners) listener(new Event("webglcontextlost"));
+  assert.equal(view.renderer, "dom");
+  assert.equal(addons[0].disposed, true);
+  addons[0].lose();
+  assert.equal(view.renderer, "dom", "the addon's own late word changes nothing more");
+  view.dispose();
+});
+
+test("contexts lost while the page is in the background are not counted, and WebGL starts again when it is back", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { view, addons, ownerDocument } = setupWebgl();
+  view.show("a");
+  for (let round = 0; round < 3; round += 1) {
+    ownerDocument.hidden = true;
+    addons.at(-1).lose();
+    assert.equal(view.renderer, "dom");
+    ownerDocument.setHidden(false);
+    assert.equal(view.renderer, "webgl", `back with WebGL after background loss ${round + 1}`);
+  }
+  // A loss in view still counts: tried again after the wait.
+  addons.at(-1).lose();
+  assert.equal(view.renderer, "dom");
+  context.mock.timers.tick(WEBGL_RETRY_MS);
+  assert.equal(view.renderer, "webgl");
+  view.dispose();
 });

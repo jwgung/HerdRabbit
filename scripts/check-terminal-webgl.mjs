@@ -161,11 +161,13 @@ try {
   assert.match(await check("screen"), /mirrored line two/u);
   await check("show", "a");
 
-  // The browser takes the context away: the DOM draws the same screen at once
-  // (xterm waits 3 s for the context to come back first).
+  // The browser takes the context away: the DOM draws the same screen at once,
+  // not after the 3 s xterm's addon waits for the context to come back.
   await check("write", "kept through the loss\r\n");
+  const lostAt = Date.now();
   await check("loseContext");
   await until(tab, () => window.check.state().renderer === "dom", 8_000);
+  assert.ok(Date.now() - lostAt < 1_500, `the DOM took over in ${Date.now() - lostAt} ms`);
   state = await check("state");
   assert.equal(state.marked, "dom");
   assert.equal(state.canvases, 0);
@@ -177,7 +179,7 @@ try {
   const retryMs = await check("retryMs");
   await until(tab, () => window.check.state().renderer === "webgl", retryMs + 3_000);
   await check("loseContext");
-  await until(tab, () => window.check.state().renderer === "dom", 8_000);
+  await until(tab, () => window.check.state().renderer === "dom", 1_500);
   await tab.waitForTimeout(retryMs + 500);
   assert.equal((await check("state")).renderer, "dom", "after a second loss the DOM stays");
   assert.deepEqual(errors, []);

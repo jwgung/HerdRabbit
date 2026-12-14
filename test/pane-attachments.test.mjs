@@ -394,14 +394,16 @@ function batchClock() {
       }
       now = until;
     },
-    get now() { return now; },
+    // The batcher's clock, and the time for the test to read.
+    now: () => now,
+    get time() { return now; },
   };
 }
 
 test("output after a quiet spell goes at once; what follows within the window goes as one, in order, when it ends", () => {
   const clock = batchClock();
   const sent = [];
-  const batch = outputBatcher((data) => sent.push([clock.now, data]), { ms: 16, chars: 1024, ...clock });
+  const batch = outputBatcher((data) => sent.push([clock.time, data]), { ms: 16, chars: 1024, ...clock });
   batch.push("a");
   assert.deepEqual(sent, [[0, "a"]], "a keystroke's echo waits for nothing");
   clock.advance(5);
@@ -480,5 +482,75 @@ test("pane output is batched, and whatever the server says next comes after the 
   const tail = desk.messages.slice(-3).map((message) => message.data ?? message.type);
   assert.deepEqual(tail, [" five", "input-ready", "pty-exit"], "the last output comes before the end");
   assert.equal(desk.output(), "readyone two three four five");
+  attachments.close();
+});
+
+test("typing sends what is gathered at once, and the output just after it unbatched, even mid-stream", () => {
+  const clock = batchClock();
+  const sent = [];
+  const batch = outputBatcher((data) => sent.push([clock.time, data]), { ms: 16, chars: 1024, ...clock });
+  batch.push("stream ");
+  clock.advance(4);
+  batch.push("more ");
+  batch.unbatch(50);
+  assert.deepEqual(sent.at(-1), [4, "more "], "what was gathered goes with the keystroke");
+  clock.advance(1);
+  batch.push("echo");
+  assert.deepEqual(sent.at(-1), [5, "echo"], "the echo does not wait for the window");
+  clock.advance(30);
+  batch.push("answer");
+  assert.deepEqual(sent.at(-1), [35, "answer"]);
+  clock.advance(20);
+  batch.push("later ");
+  assert.deepEqual(sent.at(-1), [55, "later "], "after that, a quiet window: at once");
+  clock.advance(2);
+  batch.push("batched");
+  assert.equal(sent.length, 5, "and batched again inside the window");
+  clock.advance(14);
+  assert.deepEqual(sent.at(-1), [71, "batched"]);
+  assert.equal(sent.map(([, data]) => data).join(""), "stream more echoanswerlater batched", "in order");
+});
+
+test("a keystroke's echo reaches the browser at once while the pane streams", async () => {
+  const herdr = fakeHerdr();
+  const attachments = new PaneAttachments({
+    resolveTerminal: async () => ({ command: "herdr", args: ["terminal", "attach", "term_1"], env: {}, terminalId: "term_1", cols: 80, rows: 24 }),
+    spawnPty: herdr.spawnPty, log: () => {},
+    options: { holdMs: 5, refusalExitMs: 50, relookupForMs: 0, outputBatchMs: 200, outputUnbatchedAfterInputMs: 100 },
+  });
+  const desk = client();
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  herdr.spawns[0].emit("ready");
+  await sleep(250);
+  const pty = herdr.spawns[0];
+  pty.write = (data) => pty.emit(`echo:${data}`);
+  pty.emit("stream 1 ");
+  pty.emit("stream 2 ");
+  const data = () => desk.messages.filter((message) => message.type === "pty-data").map((message) => message.data);
+  assert.deepEqual(data().slice(-1), ["stream 1 "], "streaming: the second read waits for the window");
+  assert.equal(attachments.input(desk, "p", "x"), true);
+  assert.deepEqual(data().slice(-2), ["stream 2 ", "echo:x"], "the gathered output, then the echo, at once");
+  attachments.close();
+});
+
+test("a joiner whose arrival sends a batch that drops the last client behind is told the pane ended", async () => {
+  const herdr = fakeHerdr();
+  const attachments = new PaneAttachments({
+    resolveTerminal: async () => ({ command: "herdr", args: ["terminal", "attach", "term_1"], env: {}, terminalId: "term_1", cols: 80, rows: 24 }),
+    spawnPty: herdr.spawnPty, log: () => {},
+    options: { holdMs: 5, refusalExitMs: 50, relookupForMs: 0, outputBatchMs: 200 },
+  });
+  const desk = client();
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  herdr.spawns[0].emit("ready");
+  await sleep(250);
+  herdr.spawns[0].emit("first ");
+  herdr.spawns[0].emit("gathered");
+  desk.buffered = 2 * 1024 * 1024;
+  const phone = client();
+  await attachments.attach(phone, "p", { cols: 80, rows: 24 });
+  assert.equal(desk.closed, 4002, "the client behind is dropped by the batch the joiner sent");
+  assert.equal(herdr.spawns[0].killed, true, "and with nobody left the attachment closes");
+  assert.deepEqual(phone.types(), ["pty-exit"], "the joiner joins nothing and hears the pane ended");
   attachments.close();
 });

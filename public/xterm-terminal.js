@@ -138,15 +138,28 @@ export function disposeTerminal(term) {
 // and by the DOM where it cannot: no WebGL2, the addon failing to start, or
 // `renderer: "dom"` asked for. A browser keeps only so many WebGL contexts
 // per page (16 in Chrome) and drops the oldest past that, so this page gives
-// at most MAX_WEBGL_TERMINALS terminals one at a time; the rest use the DOM.
+// at most MAX_WEBGL_TERMINALS shown terminals one at a time; the rest use the
+// DOM, and take a context as one is given back (a terminal hidden or let go).
 // A context the browser takes away (the GPU reset, or a phone reclaiming it
 // in the background) sends that terminal back to the DOM at once; it tries
 // WebGL again once, WEBGL_RETRY_MS later, and after a second loss keeps the
-// DOM for good.
+// DOM for good. A loss while the page is in the background is not counted:
+// WebGL starts again when the page comes back.
 export const MAX_WEBGL_TERMINALS = 8;
 export const WEBGL_RETRY_MS = 5_000;
 export const MAX_WEBGL_LOSSES = 2;
 let webglTerminals = 0;
+// Shown terminals that found every context taken: the first to be given back
+// goes to them, in the order they asked.
+const webglWaiting = new Set();
+function returnWebglContext() {
+  webglTerminals -= 1;
+  for (const retry of webglWaiting) {
+    if (webglTerminals >= MAX_WEBGL_TERMINALS) break;
+    webglWaiting.delete(retry);
+    retry();
+  }
+}
 
 // How often the screen is scanned for links and find marks at most. Every
 // rendered frame of a streaming pane used to scan the whole screen.
@@ -503,6 +516,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     sizeWatch = new ResizeObserver(() => { if (!disposed && !host.hidden) { fitNow(); useWebgl(); } });
     sizeWatch.observe(host);
     host.dataset.terminalRenderer = "dom";
+    host.ownerDocument.addEventListener("visibilitychange", onVisibility);
+    term.element?.addEventListener("webglcontextlost", onContextLost, true);
   }
 
   // Draws with WebGL when it may, from the first time the terminal is shown
@@ -510,8 +525,10 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   // that stops it leaves the DOM renderer xterm made in open() drawing.
   function useWebgl() {
     if (disposed || !term || webgl || webglBroken || renderer === "dom" || typeof WebglAddon !== "function") return;
-    if (webglLosses >= MAX_WEBGL_LOSSES || webglRetry !== null || webglTerminals >= MAX_WEBGL_TERMINALS) return;
+    if (webglLosses >= MAX_WEBGL_LOSSES || webglRetry !== null) return;
     if (host.hidden || host.clientWidth === 0 || host.clientHeight === 0 || host.ownerDocument.hidden) return;
+    if (webglTerminals >= MAX_WEBGL_TERMINALS) { webglWaiting.add(useWebgl); return; }
+    webglWaiting.delete(useWebgl);
     let addon = null;
     const screen = term.element?.querySelector(".xterm-screen");
     const canvases = new Set(screen?.querySelectorAll("canvas") ?? []);
@@ -530,25 +547,48 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     webgl = addon;
     webglTerminals += 1;
     host.dataset.terminalRenderer = "webgl";
-    addon.onContextLoss(() => {
-      if (webgl !== addon) return;
-      webglLosses += 1;
-      dropWebgl();
-      if (webglLosses < MAX_WEBGL_LOSSES) {
-        webglRetry = setTimeout(() => { webglRetry = null; useWebgl(); }, WEBGL_RETRY_MS);
-      }
-    });
+    // The addon itself says so only after waiting 3 s for the context to come
+    // back, with the screen blank meanwhile; onContextLost does not wait.
+    addon.onContextLoss(() => loseWebgl(addon));
+  }
+
+  // The browser took the context away (seen by the canvas's
+  // webglcontextlost, caught on its way down to the canvas).
+  function onContextLost() {
+    if (webgl) loseWebgl(webgl);
+  }
+
+  // A loss while the page is in the background (a phone reclaiming the GPU)
+  // is not the renderer failing: WebGL starts again when the page is back.
+  // Any other counts towards MAX_WEBGL_LOSSES.
+  function loseWebgl(addon) {
+    if (webgl !== addon) return;
+    if (host.ownerDocument.hidden) { dropWebgl(); return; }
+    webglLosses += 1;
+    dropWebgl();
+    if (webglLosses < MAX_WEBGL_LOSSES) {
+      webglRetry = setTimeout(() => { webglRetry = null; useWebgl(); }, WEBGL_RETRY_MS);
+    }
+  }
+
+  // A page that was in the background when WebGL was due (first shown, or
+  // its retry) tries when it comes back.
+  function onVisibility() {
+    if (!host.ownerDocument.hidden) useWebgl();
   }
 
   // Back to the DOM renderer: disposing the addon has xterm make a new one,
-  // which redraws the whole screen.
+  // which redraws the whole screen. A hidden terminal (a grid cell let go, a
+  // pane put away) gives its WebGL context back this way too, so it does not
+  // hold one of the page's MAX_WEBGL_TERMINALS; that is not a loss, and it
+  // draws with WebGL again once shown.
   function dropWebgl() {
     if (!webgl) return;
     const addon = webgl;
     webgl = null;
-    webglTerminals -= 1;
     try { addon.dispose(); } catch (error) { console.warn("The WebGL renderer did not let go cleanly.", error); }
     if (!disposed) host.dataset.terminalRenderer = "dom";
+    returnWebglContext();
   }
 
   // The links on screen now, and their underlines, redrawn once per frame at most.
@@ -831,7 +871,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     }));
   }
 
-  function stop() {
+  // `keepRenderer`: the terminal is let go next, with its renderer.
+  function stop({ keepRenderer = false } = {}) {
     clearTimeout(resizeTimer);
     cancelPress();
     scroller?.cancel();
@@ -840,6 +881,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     ready = false;
     held = false;
     host.hidden = true;
+    if (!keepRenderer) dropWebgl();
   }
 
   return {
@@ -849,7 +891,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       if (disposed) return false;
       if (!nextPaneId || (unavailable.get(nextPaneId) ?? 0) > Date.now()) {
         if (paneId) stop();
-        if (!nextPaneId && mirrored) { mirrored = null; host.hidden = true; }
+        if (!nextPaneId && mirrored) { mirrored = null; host.hidden = true; dropWebgl(); }
         return false;
       }
       mirrored = null;
@@ -953,7 +995,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     // work (see disposeTerminal).
     dispose() {
       if (disposed) return;
-      if (paneId) stop();
+      if (paneId) stop({ keepRenderer: true });
+      host.ownerDocument.removeEventListener("visibilitychange", onVisibility);
       disposed = true;
       clearTimeout(resizeTimer);
       cancelPress();
@@ -972,7 +1015,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       clearTimeout(webglRetry);
       webglRetry = null;
       // xterm disposes the addon with the terminal; only this page's count of it goes here.
-      if (webgl) { webgl = null; webglTerminals -= 1; }
+      webglWaiting.delete(useWebgl);
+      if (webgl) { webgl = null; returnWebglContext(); }
       disposeTerminal(term);
       term = null;
       fit = null;
