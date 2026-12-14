@@ -907,7 +907,7 @@ npm run dev
 
 테스트는 가짜 Herdr 실행 파일과 임시 상태를 사용하므로 실제 Herdr 패인에 입력하거나 워크스페이스·탭을 생성 또는 종료하지 않습니다.
 
-터미널 글자를 읽는 브라우저 점검은 Chromium을 `--disable-webgl`로 띄워, 행이 텍스트로 남는 DOM 렌더러로 터미널을 그리게 합니다. WebGL 렌더러와 DOM 렌더러로의 폴백은 `scripts/check-terminal-webgl.mjs`가 헤드리스 Chromium의 소프트웨어 WebGL(SwiftShader)에서 점검합니다.
+터미널 행을 DOM에서 읽는 브라우저 점검은 Chromium을 `--disable-webgl`로 띄워, 행이 텍스트로 남는 DOM 렌더러로 터미널을 그리게 합니다. `check-terminal-attach`, `check-terminal-find`, `check-chat-lens`는 WebGL로 돌고 `scripts/terminal-probe.mjs`로 xterm 버퍼에서 글자를 읽습니다. WebGL 렌더러와 DOM 렌더러로의 폴백은 `scripts/check-terminal-webgl.mjs`가, 그리드의 WebGL 터미널 8개 상한은 `scripts/check-pane-grid-webgl.mjs`가 헤드리스 Chromium의 소프트웨어 WebGL(SwiftShader)에서 점검합니다.
 
 주요 디렉터리:
 

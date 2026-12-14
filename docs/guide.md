@@ -805,7 +805,7 @@ The page's script is `public/app.js`, which boots the app and wires together the
 
 Tests use a fake Herdr executable and temporary state. They do not write to real terminal panes or create and close real workspaces or tabs.
 
-Browser checks that read the terminal's text start Chromium with `--disable-webgl`, so the terminal uses the DOM renderer, whose rows are text. `scripts/check-terminal-webgl.mjs` checks the WebGL renderer in headless Chromium's software WebGL (SwiftShader), and the fallback to the DOM renderer.
+Browser checks that read the terminal's rows from the DOM start Chromium with `--disable-webgl`, so the terminal uses the DOM renderer, whose rows are text. `check-terminal-attach`, `check-terminal-find` and `check-chat-lens` run with WebGL and read the text from the xterm buffer through `scripts/terminal-probe.mjs`. `scripts/check-terminal-webgl.mjs` checks the WebGL renderer and the fallback to the DOM renderer, and `scripts/check-pane-grid-webgl.mjs` checks the limit of eight WebGL terminals in the grid, all in headless Chromium's software WebGL (SwiftShader).
 
 ```text
 public/   browser UI, PWA manifest, Service Worker, and icons
