@@ -167,7 +167,9 @@ export function renderGantt(document, tasks, { now, open = new Set(), selected =
 }
 
 // --- the table -------------------------------------------------------------
-export function renderTable(document, tasks) {
+// One row per Task; a Task pressed opens its Steps under it (`open`: keys, as
+// the gantt's), and a Step pressed opens its record beside the table.
+export function renderTable(document, tasks, { open = new Set(), selected = null } = {}) {
   const table = el(document, "table", { className: "wbs-table" });
   const head = el(document, "thead");
   const headRow = el(document, "tr");
@@ -182,9 +184,16 @@ export function renderTable(document, tasks) {
     storyRow.append(storyCell);
     body.append(storyRow);
     for (const task of group.tasks) {
-      const row = el(document, "tr", { className: `tone-${taskTone(task)}` });
+      const expanded = open.has(task.key);
+      const row = el(document, "tr", { className: `is-task tone-${taskTone(task)}` });
       const name = el(document, "th", { attrs: { scope: "row" } });
-      name.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
+      const toggle = el(document, "button", {
+        className: "wbs-task-toggle",
+        attrs: { type: "button", "data-action": "toggle", "data-key": task.key, "aria-expanded": String(expanded) },
+      });
+      toggle.append(el(document, "span", { className: "wbs-caret", text: expanded ? "▾" : "▸", attrs: { "aria-hidden": "true" } }),
+        el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
+      name.append(toggle);
       if (!isActiveTask(task) && lifecycleLabel(task)) name.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       const stages = el(document, "td");
       stages.append(stageBar(document, task));
@@ -198,6 +207,22 @@ export function renderTable(document, tasks) {
       attention.append(attentionBadges(document, task));
       row.append(name, stages, currentCell, el(document, "td", { className: "wbs-count", text: taskProgress(task).text }), attention);
       body.append(row);
+      if (!expanded) continue;
+      for (const step of taskSteps(task)) {
+        const stepRow = el(document, "tr", { className: `is-step${selected?.key === task.key && selected?.step === step.id ? " is-selected" : ""}` });
+        const cell = el(document, "td", { attrs: { colspan: "5" } });
+        const button = el(document, "button", {
+          className: "wbs-step-open",
+          attrs: { type: "button", "data-action": "step", "data-key": task.key, "data-step": step.id },
+        });
+        button.append(stepMark(document, step), el(document, "span", { className: "wbs-name", text: step.title ?? step.id }));
+        const minutes = stepMinutes(step);
+        if (minutes !== null) button.append(el(document, "span", { className: "wbs-count", text: formatMinutes(minutes) }));
+        button.append(stepBadges(document, step));
+        cell.append(button);
+        stepRow.append(cell);
+        body.append(stepRow);
+      }
     }
     table.append(body);
   }
@@ -402,11 +427,11 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
       else content = renderCards(document, tasks);
       if (!task) screen = { task: null, step: null };
     } else {
-      content = mode === "table" ? renderTable(document, tasks) : renderGantt(document, tasks, { now: time, open: openKeys(), selected: wide });
+      content = mode === "table" ? renderTable(document, tasks, { open: openKeys(), selected: wide })
+        : renderGantt(document, tasks, { now: time, open: openKeys(), selected: wide });
       const task = wide.key ? findTask(wide.key) : null;
       const step = task && wide.step ? findStep(task, wide.step) : null;
-      // the table has no Step rows to open one from
-      if (step && mode === "gantt") side = renderStepDetail(document, task, step, { now: time, back: null, close: true });
+      if (step) side = renderStepDetail(document, task, step, { now: time, back: null, close: true });
     }
     body.replaceChildren(content);
     detail.hidden = side === null;

@@ -130,6 +130,45 @@ test("the table has a row per task with a stage per step, the current step, n/m 
   assert.match(finished.textContent, /All steps done/u);
 });
 
+test("the table opens a task's steps under it, and a step's record beside it", async () => {
+  const document = fakeDocument();
+  const closed = renderTable(document, LIST);
+  assert.equal(all(closed, "is-step").length, 0);
+  const toggles = all(closed, "wbs-task-toggle");
+  assert.equal(toggles.length, LIST.length);
+  assert.ok(toggles.every((button) => button.tagName === "BUTTON" && button.getAttribute("aria-expanded") === "false"));
+  const open = renderTable(document, LIST, { open: new Set(["demo-repo/task-6"]), selected: { key: "demo-repo/task-6", step: LIST[5].steps[5].id } });
+  const steps = all(open, "is-step");
+  assert.equal(steps.length, 8);
+  assert.deepEqual(steps.map((row) => all(row, "wbs-mark")[0].textContent), ["✓", "✓", "✓", "✓", "✓", "▶", "○", "○"]);
+  assert.equal(all(steps[0], "wbs-count")[0].textContent, "40m");
+  assert.equal(steps[5].className, "is-step is-selected");
+  assert.ok(all(steps[5], "ui-badge").length >= 1, "the step's flags");
+  assert.equal(all(open, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6").getAttribute("aria-expanded"), "true");
+
+  // in the view: tasks in progress open as in the gantt, a press folds, a step opens the side panel
+  const { view } = viewFor();
+  view.show();
+  await settle();
+  const root = view.root;
+  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "table"));
+  assert.equal(all(root, "wbs-table").length, 1);
+  const shown = all(root, "is-step").length;
+  assert.equal(shown, LIST.filter((task) => task.lifecycle === "진행").reduce((sum, task) => sum + task.steps.length, 0));
+  const task6 = () => all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6");
+  press(root, task6());
+  assert.equal(task6().getAttribute("aria-expanded"), "false");
+  assert.equal(all(root, "is-step").length, shown - 8);
+  press(root, task6());
+  press(root, all(root, "wbs-step-open").find((button) => button.dataset.key === "demo-repo/task-6" && button.dataset.step === LIST[5].steps[5].id));
+  const side = all(root, "wbs-side")[0];
+  assert.equal(side.hidden, false);
+  assert.equal(all(side, "wbs-step-title").length, 1);
+  assert.equal(all(root, "wbs-table").length, 1, "the table stays beside it");
+  press(root, all(root, "wbs-close")[0]);
+  assert.equal(all(root, "wbs-side")[0].hidden, true);
+});
+
 test("a phone shows task cards, then a task's steps, then one step's record", () => {
   const document = fakeDocument();
   const cards = renderCards(document, LIST);

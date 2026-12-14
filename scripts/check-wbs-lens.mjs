@@ -130,10 +130,28 @@ try {
       await pane.locator(".wbs-side .wbs-step-title").waitFor({ state: "visible" });
       assert.match(await pane.locator(".wbs-side").innerText(), /Keep the old error codes/u);
       await shot(page, "desktop-gantt-step");
+      await pane.locator(".wbs-side .wbs-close").click();
+      await pane.locator(".wbs-side").waitFor({ state: "hidden" });
       await pane.locator('.settings-choice[data-mode="table"]').click();
       await pane.locator(".wbs-table").waitFor({ state: "visible" });
-      assert.equal(await pane.locator(".wbs-table tbody tr:not(.is-story)").count(), list.length);
+      assert.equal(await pane.locator(".wbs-table tbody tr.is-task").count(), list.length);
       await shot(page, "desktop-table");
+      // a Task row folds its Steps away and opens them again; a Step opens its record beside the table
+      const task6 = pane.locator('.wbs-table .wbs-task-toggle[data-key="demo-repo/task-6"]');
+      const task6Steps = pane.locator('.wbs-table .wbs-step-open[data-key="demo-repo/task-6"]');
+      assert.equal(await task6.getAttribute("aria-expanded"), "true");
+      assert.equal(await task6Steps.count(), blockedTask.steps.length);
+      await task6.click();
+      assert.equal(await task6.getAttribute("aria-expanded"), "false");
+      assert.equal(await task6Steps.count(), 0);
+      await task6.focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await task6.getAttribute("aria-expanded"), "true");
+      await pane.locator(`.wbs-table .wbs-step-open[data-key="demo-repo/task-6"][data-step="${decide.id}"]`).click();
+      await pane.locator(".wbs-side .wbs-step-title").waitFor({ state: "visible" });
+      assert.match(await pane.locator(".wbs-side").innerText(), /Keep the old error codes/u);
+      assert.ok(await pane.locator(".wbs-table").isVisible(), "the table stays beside the record");
+      await shot(page, "desktop-table-step");
       // the lens is polled only while shown: switching to the terminal stops it
       await showLens(page, "terminal");
       const before = listed;

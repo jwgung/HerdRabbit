@@ -380,6 +380,50 @@ button.wbs-gantt-label:hover {
   min-width: 120px;
 }
 
+/* A Task's name opens its Steps under it; a Step opens its record. */
+.wbs-table .wbs-task-toggle,
+.wbs-table .wbs-step-open {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbs-table .wbs-task-toggle {
+  font-weight: 600;
+}
+
+.wbs-table tr.is-step td {
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  padding-left: var(--space-6);
+}
+
+.wbs-table .wbs-step-open {
+  color: var(--muted);
+}
+
+.wbs-table tr.is-step:hover,
+.wbs-table tr.is-task:hover {
+  background: var(--hover-surface);
+}
+
+.wbs-table tr.is-selected {
+  background: var(--selected-surface);
+}
+
+.wbs-table tr.is-selected .wbs-step-open {
+  color: var(--text);
+}
+
 .wbs-current {
   min-width: 160px;
   display: flex;
@@ -603,6 +647,8 @@ button.wbs-gantt-label:hover {
 /* Touch: a press lands on 44px or more. */
 @media (hover: none) {
   button.wbs-gantt-label,
+  .wbs-table .wbs-task-toggle,
+  .wbs-table .wbs-step-open,
   .wbs-back,
   .wbs-close,
   .wbs-pane .settings-choice {
