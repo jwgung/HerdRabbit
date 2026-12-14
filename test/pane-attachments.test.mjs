@@ -1,7 +1,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { PaneAttachments } from "../src/pane-attachments.mjs";
+import { PaneAttachments, outputBatcher } from "../src/pane-attachments.mjs";
 import { OUTPUT_HIGH_BYTES, OUTPUT_STALL_MS } from "../src/output-window.mjs";
 
 const HELD = "\x1b[?1049l\x1b[?25h\x1b[0 qherdr: terminal attach failed: terminal term_1 already has an attached client; retry with --takeover\r\n";
@@ -175,6 +175,8 @@ test("output stops while a client is behind, and a client that stays behind is d
 
   desk.buffered = 2 * 1024 * 1024;
   herdr.spawns[0].emit("more");
+  // Inside a batch window: it goes, and the client is found behind, when the window ends.
+  await sleep(30);
   assert.equal(desk.closed, 4002);
   assert.equal(herdr.spawns[0].killed, true, "nobody left on the pane");
 });
@@ -370,5 +372,113 @@ test("the server keeps no more attached terminals than its limit", async () => {
   attachments.detach(viewer, "b");
   await attachments.attach(viewer, "c", { cols: 80, rows: 24 });
   assert.equal(herdr.spawns.length, 3);
+  attachments.close();
+});
+
+// A batcher on a hand-driven clock: `advance(ms)` runs the timers due by then.
+function batchClock() {
+  let now = 0;
+  const timers = new Map();
+  let next = 0;
+  return {
+    setTimer: (fn, ms) => { const id = next++; timers.set(id, { fn, at: now + ms }); return id; },
+    clearTimer: (id) => { timers.delete(id); },
+    advance(ms) {
+      const until = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = until;
+    },
+    get now() { return now; },
+  };
+}
+
+test("output after a quiet spell goes at once; what follows within the window goes as one, in order, when it ends", () => {
+  const clock = batchClock();
+  const sent = [];
+  const batch = outputBatcher((data) => sent.push([clock.now, data]), { ms: 16, chars: 1024, ...clock });
+  batch.push("a");
+  assert.deepEqual(sent, [[0, "a"]], "a keystroke's echo waits for nothing");
+  clock.advance(5);
+  batch.push("b");
+  clock.advance(5);
+  batch.push("c");
+  assert.equal(sent.length, 1, "held inside the window");
+  clock.advance(6);
+  assert.deepEqual(sent, [[0, "a"], [16, "bc"]], "sent as one when the window ends, 16 ms at most after it came");
+  // The next window opened with that send: more output in it waits for its end.
+  clock.advance(4);
+  batch.push("d");
+  clock.advance(12);
+  assert.deepEqual(sent.at(-1), [32, "d"]);
+  // A quiet window closes with nothing to send; the next output goes at once again.
+  clock.advance(40);
+  batch.push("e");
+  assert.deepEqual(sent.at(-1), [72, "e"]);
+  assert.equal(sent.map(([, data]) => data).join(""), "abcde", "every byte, in order");
+});
+
+test("a batch that grows past its size goes at once, flush sends now, cancel drops, and 0 ms sends each read", () => {
+  const clock = batchClock();
+  const sent = [];
+  const batch = outputBatcher((data) => sent.push(data), { ms: 16, chars: 8, ...clock });
+  batch.push("start");
+  batch.push("1234");
+  batch.push("5678");
+  assert.deepEqual(sent, ["start", "12345678"], "a full batch does not wait for the window");
+  batch.push("x");
+  batch.flush();
+  assert.deepEqual(sent.at(-1), "x");
+  batch.flush();
+  assert.equal(sent.length, 3, "nothing gathered, nothing sent");
+  batch.push("dropped");
+  batch.cancel();
+  clock.advance(100);
+  assert.equal(sent.length, 3);
+  assert.equal(batch.pending, 0);
+
+  const each = [];
+  const direct = outputBatcher((data) => each.push(data), { ms: 0, ...clock });
+  direct.push("a");
+  direct.push("b");
+  assert.deepEqual(each, ["a", "b"]);
+});
+
+test("pane output is batched, and whatever the server says next comes after the output before it", async () => {
+  const herdr = fakeHerdr();
+  const attachments = new PaneAttachments({
+    resolveTerminal: async () => ({ command: "herdr", args: ["terminal", "attach", "term_1"], env: {}, terminalId: "term_1", cols: 80, rows: 24 }),
+    spawnPty: herdr.spawnPty, log: () => {},
+    options: { holdMs: 5, refusalExitMs: 50, relookupForMs: 0, outputBatchMs: 40 },
+  });
+  const desk = client();
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  herdr.spawns[0].emit("ready");
+  await sleep(60);
+  const pty = herdr.spawns[0];
+  pty.emit("one ");
+  pty.emit("two ");
+  pty.emit("three");
+  const data = () => desk.messages.filter((message) => message.type === "pty-data").map((message) => message.data);
+  assert.deepEqual(data().slice(-2), ["ready", "one "], "the first read after a quiet spell goes at once");
+  // A new screen joining now gets the replay with the batch in it, and the batch is not sent to it again.
+  const phone = client("observe");
+  await attachments.attach(phone, "p", { cols: 80, rows: 24 });
+  assert.deepEqual(data().slice(-2), ["one ", "two three"], "the joiner's geometry waited for the batch to go first");
+  assert.equal(phone.output(), "readyone two three");
+  pty.emit(" four");
+  assert.equal(attachments.resize(desk, "p", 90, 30), true);
+  assert.deepEqual(desk.types().slice(-2), ["pty-data", "pane-geometry"], "output drawn on the old grid comes before the new grid");
+  pty.emit(" five");
+  pty.exit(0);
+  await sleep(20);
+  const tail = desk.messages.slice(-3).map((message) => message.data ?? message.type);
+  assert.deepEqual(tail, [" five", "input-ready", "pty-exit"], "the last output comes before the end");
+  assert.equal(desk.output(), "readyone two three four five");
   attachments.close();
 });

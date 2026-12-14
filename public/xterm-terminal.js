@@ -86,13 +86,19 @@ const MIRROR_SCROLLBACK = 1000;
 // from no selection to no selection (none, or the empty one a click leaves)
 // is let go; any other is drawn as before.
 // A renderer set later (xterm makes one in open(); an addon may set another)
-// is wrapped too. Private API, pinned with the bundle: missing, nothing changes.
+// is wrapped too, but only a DOM one: the WebGL renderer redraws a selection
+// change into its next frame at no more cost, and is left as xterm made it.
+// Private API, pinned with the bundle: missing, nothing changes.
+export function isDomRenderer(renderer) {
+  return Boolean(renderer) && "_rowContainer" in renderer && "_rowFactory" in renderer;
+}
+
 export function skipEmptySelectionRedraws(term) {
   const renderService = term?._core?._renderService;
   const holder = renderService?._renderer;
   if (!holder || typeof renderService.setRenderer !== "function") return false;
   const wrap = (renderer) => {
-    if (!renderer || typeof renderer.handleSelectionChanged !== "function" || renderer.handleSelectionChanged.skipsEmpty) return;
+    if (!isDomRenderer(renderer) || typeof renderer.handleSelectionChanged !== "function" || renderer.handleSelectionChanged.skipsEmpty) return;
     const redraw = renderer.handleSelectionChanged;
     // Unknown until the first call, which is drawn.
     let had = true;
@@ -127,6 +133,20 @@ export function disposeTerminal(term) {
   term?.dispose();
   dprMonitor?.dispose?.();
 }
+
+// Terminals are drawn by the GPU (xterm's WebGL addon) where the browser can,
+// and by the DOM where it cannot: no WebGL2, the addon failing to start, or
+// `renderer: "dom"` asked for. A browser keeps only so many WebGL contexts
+// per page (16 in Chrome) and drops the oldest past that, so this page gives
+// at most MAX_WEBGL_TERMINALS terminals one at a time; the rest use the DOM.
+// A context the browser takes away (the GPU reset, or a phone reclaiming it
+// in the background) sends that terminal back to the DOM at once; it tries
+// WebGL again once, WEBGL_RETRY_MS later, and after a second loss keeps the
+// DOM for good.
+export const MAX_WEBGL_TERMINALS = 8;
+export const WEBGL_RETRY_MS = 5_000;
+export const MAX_WEBGL_LOSSES = 2;
+let webglTerminals = 0;
 
 // How often the screen is scanned for links and find marks at most. Every
 // rendered frame of a streaming pane used to scan the whole screen.
@@ -167,8 +187,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   onWebLink = (uri) => window.open(uri, "_blank", "noopener,noreferrer"),
   isLinkablePath = () => false, onPath = () => {}, onFontSizeChange = () => {}, onRetry = () => {},
   onCopy = () => {}, onViewMoved = () => {}, keepSize = false, quietReplies = keepSize,
-  minCols = 1, minRows = 1, resizeDelay = RESIZE_DEBOUNCE_MS }) {
-  const { Terminal, FitAddon, UnicodeGraphemesAddon } = xterm;
+  minCols = 1, minRows = 1, resizeDelay = RESIZE_DEBOUNCE_MS, renderer = "auto" }) {
+  const { Terminal, FitAddon, UnicodeGraphemesAddon, WebglAddon } = xterm;
   let term = null;
   // The finger scroll; a glide stops when the pane changes or goes away.
   let scroller = null;
@@ -209,6 +229,12 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   let fullHeight = 0;
   // Let go for good (dispose): nothing here touches the terminal again.
   let disposed = false;
+  // The WebGL addon while it draws this terminal, the contexts it lost, and
+  // the wait before it is tried again; `webglBroken`: it could not start here.
+  let webgl = null;
+  let webglLosses = 0;
+  let webglRetry = null;
+  let webglBroken = false;
 
   function create() {
     term = new Terminal({
@@ -474,8 +500,55 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
         pinch = null;
       }
     }
-    sizeWatch = new ResizeObserver(() => { if (!disposed && !host.hidden) fitNow(); });
+    sizeWatch = new ResizeObserver(() => { if (!disposed && !host.hidden) { fitNow(); useWebgl(); } });
     sizeWatch.observe(host);
+    host.dataset.terminalRenderer = "dom";
+  }
+
+  // Draws with WebGL when it may, from the first time the terminal is shown
+  // at a size (a renderer made for a hidden frame measures nothing). Anything
+  // that stops it leaves the DOM renderer xterm made in open() drawing.
+  function useWebgl() {
+    if (disposed || !term || webgl || webglBroken || renderer === "dom" || typeof WebglAddon !== "function") return;
+    if (webglLosses >= MAX_WEBGL_LOSSES || webglRetry !== null || webglTerminals >= MAX_WEBGL_TERMINALS) return;
+    if (host.hidden || host.clientWidth === 0 || host.clientHeight === 0 || host.ownerDocument.hidden) return;
+    let addon = null;
+    const screen = term.element?.querySelector(".xterm-screen");
+    const canvases = new Set(screen?.querySelectorAll("canvas") ?? []);
+    try {
+      addon = new WebglAddon();
+      term.loadAddon(addon);
+    } catch (error) {
+      webglBroken = true;
+      try { addon?.dispose(); } catch {}
+      // The addon adds its link layer's canvas before it finds no WebGL2, and
+      // leaves it there: it goes too.
+      for (const canvas of screen?.querySelectorAll("canvas") ?? []) if (!canvases.has(canvas)) canvas.remove();
+      console.warn(`The terminal draws with the DOM: WebGL could not start (${error?.message ?? error}).`);
+      return;
+    }
+    webgl = addon;
+    webglTerminals += 1;
+    host.dataset.terminalRenderer = "webgl";
+    addon.onContextLoss(() => {
+      if (webgl !== addon) return;
+      webglLosses += 1;
+      dropWebgl();
+      if (webglLosses < MAX_WEBGL_LOSSES) {
+        webglRetry = setTimeout(() => { webglRetry = null; useWebgl(); }, WEBGL_RETRY_MS);
+      }
+    });
+  }
+
+  // Back to the DOM renderer: disposing the addon has xterm make a new one,
+  // which redraws the whole screen.
+  function dropWebgl() {
+    if (!webgl) return;
+    const addon = webgl;
+    webgl = null;
+    webglTerminals -= 1;
+    try { addon.dispose(); } catch (error) { console.warn("The WebGL renderer did not let go cleanly.", error); }
+    if (!disposed) host.dataset.terminalRenderer = "dom";
   }
 
   // The links on screen now, and their underlines, redrawn once per frame at most.
@@ -782,7 +855,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       mirrored = null;
       heldFrame = null;
       // Back from the background, the socket was closed: connect it again.
-      if (nextPaneId === paneId) { connection.resume(); return true; }
+      if (nextPaneId === paneId) { connection.resume(); useWebgl(); return true; }
       if (!term) create();
       // herdr owns the scrollback of an attached pane.
       term.options.scrollback = 0;
@@ -798,6 +871,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       clearScreen();
       setState({});
       attachCurrent();
+      useWebgl();
       return true;
     },
     // Draws `text` as the whole screen of a pane that is not attached.
@@ -819,6 +893,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       host.classList.remove("is-adopted");
       host.hidden = false;
       fitNow();
+      useWebgl();
       // A reader scrolled up keeps their place; the newest frame waits.
       drawFrame(mirrorFrame(text));
       return true;
@@ -846,6 +921,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     // itself below the most it grows to) and its columns and rows; null
     // before it has a terminal.
     get drawn() { return term && !disposed ? { fontSize: term.options.fontSize, cols: term.cols, rows: term.rows } : null; },
+    // What draws the terminal now: "webgl", "dom", or null before it has one.
+    get renderer() { return term && !disposed ? (webgl ? "webgl" : "dom") : null; },
     // The last lines of the screen that hold text, for the page to tell whether
     // a program asks for a password. `paneId` is the pane the screen belongs
     // to, and `fresh` is false whenever the text cannot be trusted to be that
@@ -863,7 +940,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       return { paneId: shown, text: rows.slice(-lines).join("\n"), cols: term.cols, fresh };
     },
     // Fits again once the terminal is shown (the Terminal lens, with the key bar back).
-    refit() { fitNow(); },
+    refit() { fitNow(); useWebgl(); },
     // Marks `query` where it shows, and the match at `current` ({ row, col }
     // on screen) apart; null clears the marks.
     setFind(next) {
@@ -892,6 +969,10 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       mirrored = null;
       // Writes still queued in xterm answer for a stream that is over.
       generation += 1;
+      clearTimeout(webglRetry);
+      webglRetry = null;
+      // xterm disposes the addon with the terminal; only this page's count of it goes here.
+      if (webgl) { webgl = null; webglTerminals -= 1; }
       disposeTerminal(term);
       term = null;
       fit = null;

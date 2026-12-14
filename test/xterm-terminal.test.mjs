@@ -4,11 +4,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 // Only as much of a browser as the module touches.
 globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
-globalThis.ResizeObserver = class { observe() {} };
+globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 // Frames never come: the link underlines are not drawn here.
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
-const { createAttachedTerminal, mirrorFrame, disposeTerminal, createScanScheduler, skipEmptySelectionRedraws } = await import("../public/xterm-terminal.js");
+const { createAttachedTerminal, mirrorFrame, disposeTerminal, createScanScheduler, skipEmptySelectionRedraws,
+  WEBGL_RETRY_MS, MAX_WEBGL_TERMINALS } = await import("../public/xterm-terminal.js");
 
 // xterm stand-ins: writes wait until the test lets them finish, as xterm's do.
 class Terminal {
@@ -27,6 +28,7 @@ class Terminal {
     const coreService = { inputs: [], triggerDataEvent(data, wasUserInput) { this.inputs.push([data, wasUserInput]); } };
     this._core = {
       _selectionService: { shouldForceSelection: (event) => event.shiftKey },
+      viewport: {},
       coreService,
       coreMouseService: { triggerMouseEvent: () => { coreService.triggerDataEvent("\x1b[<35;1;1M", true); return true; } },
     };
@@ -34,12 +36,14 @@ class Terminal {
       querySelector: () => ({
         offsetHeight: 480, getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 480 }),
         ownerDocument: { createElement: () => ({ append() {}, replaceChildren() {} }) }, append() {},
+        querySelectorAll: () => [],
       }),
       dispatchEvent: () => true,
     };
   }
-  loadAddon(addon) { addon.term = this; }
+  loadAddon(addon) { addon.activate?.(this); addon.term = this; }
   open() {}
+  dispose() { this.disposed = true; }
   registerLinkProvider() {}
   attachCustomKeyEventHandler() {}
   attachCustomWheelEventHandler(handler) { this.wheelHandler = handler; }
@@ -76,7 +80,7 @@ class UnicodeGraphemesAddon {
 }
 class WebLinksAddon {}
 
-function setup(options = {}) {
+function setup({ xtermExtra = {}, ...options } = {}) {
   const sent = [];
   const listeners = { attach: [], reconnect: [] };
   const connection = {
@@ -96,7 +100,7 @@ function setup(options = {}) {
     const children = [];
     const listeners = {};
     return {
-      hidden: false, children, listeners, style: {}, setAttribute() {},
+      hidden: false, children, listeners, style: {}, dataset: {}, setAttribute() {},
       append: (...items) => children.push(...items),
       contains: (item) => children.includes(item),
       addEventListener: (type, listener) => { listeners[type] = listener; },
@@ -124,7 +128,7 @@ function setup(options = {}) {
   let term;
   const view = createAttachedTerminal({
     host, connection, fontSize: 12,
-    xterm: { Terminal: class extends Terminal { constructor(options) { super(options); term = this; } }, FitAddon, UnicodeGraphemesAddon, WebLinksAddon },
+    xterm: { Terminal: class extends Terminal { constructor(options) { super(options); term = this; } }, FitAddon, UnicodeGraphemesAddon, WebLinksAddon, ...xtermExtra },
     onFallback: (paneId, problem) => { fallbacks.push(paneId); problems.push(problem); },
     onStateChange: (state) => states.push(state),
     onRetry: (paneId) => retries.push(paneId),
@@ -682,7 +686,11 @@ test("link scans run at most every interval, the last request is never lost, and
 // xterm 5.5's RenderService holds its renderer in a MutableDisposable (`_renderer.value`).
 function renderedTerm() {
   const calls = [];
-  const renderer = (name) => ({ name, handleSelectionChanged(start, end, column) { calls.push([name, start, end, column]); } });
+  // A DOM renderer has rows of elements (the fields the page tells it by); a WebGL one does not.
+  const renderer = (name, dom = true) => ({
+    name, ...(dom ? { _rowContainer: {}, _rowFactory: {} } : {}),
+    handleSelectionChanged(start, end, column) { calls.push([name, start, end, column]); },
+  });
   const renderService = {
     _renderer: { value: renderer("dom") },
     setRenderer(next) { this._renderer.value = next; },
@@ -725,4 +733,131 @@ test("a renderer set later is wrapped too, once, and a terminal without the hook
   assert.equal(skipEmptySelectionRedraws({}), false);
   assert.equal(skipEmptySelectionRedraws(null), false);
   assert.equal(skipEmptySelectionRedraws({ _core: { _renderService: { _renderer: {} } } }), false);
+});
+
+test("a WebGL renderer is left as xterm made it, and the DOM renderer that follows its loss is wrapped", () => {
+  const { term, calls, renderer, renderService } = renderedTerm();
+  skipEmptySelectionRedraws(term);
+  const webgl = renderer("webgl", false);
+  renderService.setRenderer(webgl);
+  for (let index = 0; index < 3; index += 1) webgl.handleSelectionChanged(undefined, undefined, false);
+  assert.equal(calls.filter(([name]) => name === "webgl").length, 3, "every change reaches the WebGL renderer");
+  const dom = renderer("dom again");
+  renderService.setRenderer(dom);
+  for (let index = 0; index < 3; index += 1) dom.handleSelectionChanged(undefined, undefined, false);
+  assert.equal(calls.filter(([name]) => name === "dom again").length, 1);
+});
+
+test("the pinned xterm bundle has the WebGL addon, and its DOM renderer the fields the page tells it by", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const bundle = await readFile(new URL("../public/vendor/xterm.mjs", import.meta.url), "utf8");
+  assert.match(bundle, /\bas WebglAddon\b/u);
+  assert.match(bundle, /this\._rowContainer=/u);
+  assert.match(bundle, /this\._rowFactory=/u);
+});
+
+// A WebGL addon stand-in: `fail` makes it throw as the real one does without
+// WebGL2; `lose()` plays the browser taking its context away.
+function webglAddon({ fail = false } = {}) {
+  const made = [];
+  class WebglAddon {
+    constructor() { this.disposed = false; this.lossListeners = []; made.push(this); }
+    activate(term) { if (fail) throw new Error("WebGL2 not supported null"); this.term = term; }
+    onContextLoss(listener) { this.lossListeners.push(listener); return { dispose() {} }; }
+    lose() { for (const listener of this.lossListeners) listener(); }
+    dispose() { this.disposed = true; }
+  }
+  return { WebglAddon, made };
+}
+
+function setupWebgl({ fail = false, ...options } = {}) {
+  const addon = webglAddon({ fail });
+  const made = setup({ ...options, xtermExtra: { WebglAddon: addon.WebglAddon } });
+  return { ...made, addons: addon.made };
+}
+
+test("a shown terminal draws with WebGL, and one whose WebGL fails to start keeps the DOM", (context) => {
+  context.mock.method(console, "warn", () => {});
+  const ok = setupWebgl();
+  assert.equal(ok.view.renderer, null, "no terminal yet");
+  ok.view.show("a");
+  assert.equal(ok.addons.length, 1);
+  assert.equal(ok.view.renderer, "webgl");
+  assert.equal(ok.host.dataset.terminalRenderer, "webgl");
+  ok.view.refit();
+  ok.view.show("b");
+  assert.equal(ok.addons.length, 1, "one addon per terminal");
+  ok.view.dispose();
+
+  const broken = setupWebgl({ fail: true });
+  broken.view.show("a");
+  assert.equal(broken.view.renderer, "dom");
+  assert.equal(broken.host.dataset.terminalRenderer, "dom");
+  assert.equal(broken.addons[0].disposed, true, "the addon that failed is let go");
+  broken.view.refit();
+  broken.view.show("b");
+  assert.equal(broken.addons.length, 1, "not tried again in that terminal");
+  broken.receive({ type: "pty-data", pane_id: "b", data: "still drawn" });
+  assert.ok(broken.term().written.includes("still drawn"));
+  broken.view.dispose();
+});
+
+test("WebGL is not used when the DOM is asked for, without the addon, or before the frame has a size", () => {
+  const dom = setupWebgl({ renderer: "dom" });
+  dom.view.show("a");
+  assert.equal(dom.addons.length, 0);
+  assert.equal(dom.view.renderer, "dom");
+  dom.view.dispose();
+
+  const none = setup();
+  none.view.show("a");
+  assert.equal(none.view.renderer, "dom", "a bundle without the addon draws with the DOM");
+  none.view.dispose();
+
+  const hidden = setupWebgl();
+  hidden.host.clientWidth = 0;
+  hidden.view.show("a");
+  assert.equal(hidden.addons.length, 0, "a frame with no size yet waits");
+  hidden.host.clientWidth = 800;
+  hidden.view.refit();
+  assert.equal(hidden.view.renderer, "webgl", "it starts once the frame has a size");
+  hidden.view.dispose();
+});
+
+test("a lost WebGL context goes back to the DOM at once, tries once more later, and keeps the DOM after a second loss", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { view, addons, host, receive, term } = setupWebgl();
+  view.show("a");
+  addons[0].lose();
+  assert.equal(addons[0].disposed, true);
+  assert.equal(view.renderer, "dom");
+  assert.equal(host.dataset.terminalRenderer, "dom");
+  receive({ type: "pty-data", pane_id: "a", data: "after the loss" });
+  assert.ok(term().written.includes("after the loss"), "output still draws");
+  view.refit();
+  assert.equal(addons.length, 1, "not again before the wait is over");
+  context.mock.timers.tick(WEBGL_RETRY_MS);
+  assert.equal(addons.length, 2);
+  assert.equal(view.renderer, "webgl");
+  addons[1].lose();
+  context.mock.timers.tick(WEBGL_RETRY_MS * 2);
+  view.refit();
+  assert.equal(addons.length, 2, "two losses: the DOM for good");
+  assert.equal(view.renderer, "dom");
+  view.dispose();
+});
+
+test("a page gives WebGL to only so many terminals, and one let go makes room", () => {
+  const views = [];
+  for (let index = 0; index <= MAX_WEBGL_TERMINALS; index += 1) {
+    const made = setupWebgl();
+    made.view.show(`p${index}`);
+    views.push(made);
+  }
+  assert.equal(views.filter(({ view }) => view.renderer === "webgl").length, MAX_WEBGL_TERMINALS);
+  assert.equal(views.at(-1).view.renderer, "dom");
+  views[0].view.dispose();
+  views.at(-1).view.refit();
+  assert.equal(views.at(-1).view.renderer, "webgl");
+  for (const { view } of views) view.dispose();
 });
