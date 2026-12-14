@@ -89,7 +89,8 @@ export function headerColumns(line, width = Infinity) {
   }
   if (columns.length < 3 || !columns.every((column) => TITLE.test(column.title.replace(" ", "")))) return null;
   const titles = new Set(columns.map((column) => column.title));
-  if (!titles.has("PID") || !["Command", "CPU%", "MEM%", "USER"].some((title) => titles.has(title))) return null;
+  // htop's setup can take PID off the screen: then Command marks the table
+  if (!(titles.has("PID") || titles.has("Command")) || !["Command", "CPU%", "MEM%", "USER"].some((title) => titles.has(title))) return null;
   for (const column of columns) column.numeric = !TEXT_COLUMNS.has(column.title);
   // a title the pane's edge cut ("CP"): its column is not shown
   const last = columns.at(-1);

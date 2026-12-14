@@ -94,19 +94,25 @@ export function renderSummary(document, meters) {
   return cards;
 }
 
+// What a phone's row is known by while it is open: its PID, or, on a row
+// with no PID on screen, its place and command (so one row opens, not all).
+export function rowKey(process, index) {
+  return process.pid ? `pid:${process.pid}` : `row:${index}:${process.command ?? ""}`;
+}
+
 // A process per row: its command, CPU% and MEM% large, the rest small. A
 // row is a button: pressed, it opens to show its whole command, wrapped
-// (`open`: the PIDs of the rows opened).
+// (`open`: the rowKey of each row opened).
 export function renderProcessList(document, screen, { open = new Set() } = {}) {
   const list = el(document, "ol", { className: "htop-list", attrs: { "aria-label": "Processes" } });
   const shownTitles = new Set(screen.columns.map((column) => column.title));
-  for (const process of screen.processes) {
-    const key = process.pid ?? "";
+  for (const [index, process] of screen.processes.entries()) {
+    const key = rowKey(process, index);
     const opened = open.has(key);
-    const item = el(document, "li", { className: opened ? "htop-row is-open" : "htop-row", attrs: { "data-pid": key } });
+    const item = el(document, "li", { className: opened ? "htop-row is-open" : "htop-row", attrs: { "data-pid": process.pid ?? "", "data-key": key } });
     const button = el(document, "button", {
       className: "htop-row-open",
-      attrs: { type: "button", "data-action": "expand", "data-pid": key, "aria-expanded": String(opened) },
+      attrs: { type: "button", "data-action": "expand", "data-key": key, "aria-expanded": String(opened) },
     });
     const top = el(document, "span", { className: "htop-row-top" });
     top.append(el(document, "span", {
@@ -235,7 +241,8 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
   let timer = null;
   let pending = null;
   let drawnCompact = null;
-  // The phone's rows opened to their whole command, by PID: kept across reads.
+  // The phone's rows opened to their whole command, by rowKey: kept across
+  // reads while the row is still on htop's screen.
   const openRows = new Set();
 
   function statusText() {
@@ -266,10 +273,13 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
     if (!screen.processes.length) parts.push(el(document, "p", { className: "htop-empty", text: "No processes on htop's screen." }));
     // the row that had the focus has it again after a redraw
     const focused = document.activeElement?.getAttribute?.("data-action") === "expand"
-      ? document.activeElement.getAttribute("data-pid") : null;
+      ? document.activeElement.getAttribute("data-key") : null;
+    // a redraw keeps where the user scrolled to: the focus comes back without scrolling
+    const scrolled = body.scrollTop;
     body.replaceChildren(...parts);
+    body.scrollTop = scrolled;
     if (focused !== null) {
-      [...body.querySelectorAll(".htop-row-open")].find((row) => row.getAttribute("data-pid") === focused)?.focus();
+      [...body.querySelectorAll(".htop-row-open")].find((row) => row.getAttribute("data-key") === focused)?.focus({ preventScroll: true });
     }
   }
 
@@ -278,9 +288,9 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
     if (!target || !root.contains?.(target)) return;
     if (target.dataset.action === "terminal") onViewInTerminal();
     if (target.dataset.action === "expand") {
-      const pid = target.dataset.pid ?? "";
-      if (openRows.has(pid)) openRows.delete(pid);
-      else openRows.add(pid);
+      const key = target.dataset.key ?? "";
+      if (openRows.has(key)) openRows.delete(key);
+      else openRows.add(key);
       draw();
     }
   });
@@ -290,7 +300,12 @@ export function createHtopView({ paneId, document = globalThis.document, fetchJs
       const payload = await fetchJson(`/api/panes/${encodeURIComponent(paneId)}/output?lines=${SCREEN_LINES}`);
       const text = typeof payload?.output === "string" ? payload.output : "";
       const changed = text !== loaded || error !== null;
-      if (changed) screen = parseHtopScreen(text);
+      if (changed) {
+        screen = parseHtopScreen(text);
+        // a row gone from the screen is closed: a PID used again later is another process
+        const shown = new Set(screen.ok ? screen.processes.map(rowKey) : []);
+        for (const key of openRows) if (!shown.has(key)) openRows.delete(key);
+      }
       loaded = text;
       error = null;
       onAvailability({ available: true });

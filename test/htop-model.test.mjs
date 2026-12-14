@@ -122,10 +122,11 @@ test("htop's help and setup screens are not read as a process list", async () =>
   assert.deepEqual(parseHtopScreen("$ ls\nREADME.md  src\n"), { ok: false });
 });
 
-test("a header is htop's: PID and a title of its own, all in htop's words", () => {
+test("a header is htop's: PID or Command and a title of its own, all in htop's words", () => {
   assert.equal(headerColumns("  PID USER  Command").length, 3);
   assert.equal(headerColumns("PID - Process/thread ID"), null);
-  assert.equal(headerColumns("  USER  CPU%  Command"), null, "no PID");
+  assert.equal(headerColumns("  USER  CPU%  Command").length, 3, "no PID: Command marks the table");
+  assert.equal(headerColumns("  USER  CPU%  MEM%"), null, "neither PID nor Command");
   const [cpu, memory] = headerColumns("    PID USER   CPU%▽MEM%   TIME+  Command").slice(2, 4);
   assert.deepEqual([cpu.title, cpu.sort, cpu.start, memory.title, memory.start], ["CPU%", "desc", 15, "MEM%", 20]);
 });

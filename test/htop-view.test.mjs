@@ -4,9 +4,9 @@ import { readFile } from "node:fs/promises";
 import {
   HTOP_REFRESH_MS, createHtopView, renderMeters, renderProcessList, renderProcessTable, renderSummary, renderUnreadable,
 } from "../public/htop/htop-view.js";
-import { parseHtopScreen } from "../public/htop/htop-model.js";
+import { parseHtopScreen, plainText } from "../public/htop/htop-model.js";
 
-const SCREENS = Object.fromEntries(await Promise.all(["default-wide", "default-narrow", "graph-led", "io-tab", "help"].map(async (name) =>
+const SCREENS = Object.fromEntries(await Promise.all(["default-wide", "default-narrow", "graph-led", "io-tab", "help", "text-columns"].map(async (name) =>
   [name, await readFile(new URL(`./fixtures/htop/${name}.ansi`, import.meta.url), "utf8")])));
 const parsed = (name) => parseHtopScreen(SCREENS[name]);
 
@@ -39,7 +39,8 @@ class FakeElement extends EventTarget {
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   append(...nodes) { for (const node of nodes) { node.parentNode?.removeChild(node); node.parentNode = this; this.children.push(node); } }
   removeChild(node) { this.children = this.children.filter((child) => child !== node); node.parentNode = null; }
-  replaceChildren(...nodes) { for (const child of this.children) child.parentNode = null; this.children = []; this.append(...nodes); }
+  // emptied, a box has nothing to scroll: its scrollTop drops to 0 as a browser's can
+  replaceChildren(...nodes) { for (const child of this.children) child.parentNode = null; this.children = []; this.scrollTop = 0; this.append(...nodes); }
   remove() { this.parentNode?.removeChild(this); }
   contains(node) { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
   closest(selector) { for (let at = this; at; at = at.parentNode) if (at.matches(selector)) return at; return null; }
@@ -55,7 +56,7 @@ class FakeElement extends EventTarget {
     walk(this);
     return found;
   }
-  focus() { this.ownerDocument.activeElement = this; }
+  focus(options) { this.focusOptions = options; this.ownerDocument.activeElement = this; }
   click() { this.dispatchEvent(Object.assign(new Event("click", { bubbles: true }), {})); }
 }
 
@@ -179,7 +180,7 @@ test("a phone's row opens to its whole command, and stays open across reads", as
   const { view } = viewFor({ compact: true });
   view.show();
   await view.refresh();
-  const button = () => all(view.root, "htop-row-open").find((row) => row.getAttribute("data-pid") === "3799764");
+  const button = () => all(view.root, "htop-row-open").find((row) => row.getAttribute("data-key") === "pid:3799764");
   assert.equal(button().getAttribute("aria-expanded"), "false");
   press(view.root, button());
   assert.equal(button().getAttribute("aria-expanded"), "true");
@@ -190,6 +191,62 @@ test("a phone's row opens to its whole command, and stays open across reads", as
   await view.refresh();
   assert.equal(button().getAttribute("aria-expanded"), "true");
   press(view.root, button());
+  assert.equal(button().getAttribute("aria-expanded"), "false");
+});
+
+// text-columns with htop's PID column taken off the screen
+function withoutPid(ansi) {
+  const lines = plainText(ansi).split("\n");
+  const header = lines.findLastIndex((line) => /\bPID\b/u.test(line) && line.includes("Command"));
+  const cut = lines[header].indexOf("USER");
+  return lines.map((line, index) => (index >= header && !/F1/u.test(line) ? line.slice(cut) : line)).join("\n");
+}
+
+test("a redraw keeps the phone's scroll, and gives the open row its focus back without scrolling to it", async () => {
+  const { view, document } = viewFor({ compact: true });
+  view.show();
+  await view.refresh();
+  const button = () => all(view.root, "htop-row-open").find((row) => row.getAttribute("data-key") === "pid:3799764");
+  button().focus();
+  press(view.root, button());
+  const [body] = all(view.root, "htop-body");
+  body.scrollTop = 480;
+  view.relayout();
+  await view.refresh();
+  assert.equal(body.scrollTop, 480);
+  assert.equal(document.activeElement, button());
+  assert.deepEqual(button().focusOptions, { preventScroll: true });
+});
+
+test("a phone's rows with no PID on screen open one at a time", async () => {
+  const screen = parseHtopScreen(withoutPid(SCREENS["text-columns"]));
+  assert.equal(screen.ok, true);
+  assert.equal(screen.processes.length, 7);
+  assert.ok(screen.processes.every((process) => process.pid === null && process.command));
+  const { view } = viewFor({ compact: true, answer: () => ({ output: withoutPid(SCREENS["text-columns"]) }) });
+  view.show();
+  await view.refresh();
+  const buttons = () => all(view.root, "htop-row-open");
+  assert.equal(new Set(buttons().map((button) => button.getAttribute("data-key"))).size, 7, "each row its own key");
+  press(view.root, buttons()[2]);
+  assert.deepEqual(buttons().map((button) => button.getAttribute("aria-expanded")),
+    ["false", "false", "true", "false", "false", "false", "false"]);
+});
+
+test("a phone's row that leaves htop's screen is closed, so a PID used again opens closed", async () => {
+  const gone = plainText(SCREENS["default-wide"]).split("\n").filter((line) => !line.includes("3799764")).join("\n");
+  let answer = SCREENS["default-wide"];
+  const { view } = viewFor({ compact: true, answer: () => ({ output: answer }) });
+  view.show();
+  await view.refresh();
+  const button = () => all(view.root, "htop-row-open").find((row) => row.getAttribute("data-key") === "pid:3799764");
+  press(view.root, button());
+  assert.equal(button().getAttribute("aria-expanded"), "true");
+  answer = gone;
+  await view.refresh();
+  assert.equal(button(), undefined);
+  answer = SCREENS["default-wide"];
+  await view.refresh();
   assert.equal(button().getAttribute("aria-expanded"), "false");
 });
 
