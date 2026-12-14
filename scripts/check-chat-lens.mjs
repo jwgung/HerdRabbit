@@ -122,7 +122,25 @@ try {
       }
     });
     const typesSince = (count, types) => frames.slice(count).filter((frame) => types.includes(frame.type)).map((frame) => frame.type);
-    const shows = (text) => page.waitForFunction((wanted) => document.querySelector("#terminal-xterm .xterm-rows")?.textContent.replace(/ /gu, " ").includes(wanted), text);
+    // What the terminal shows. A terminal hidden under the chat draws no rows
+    // (xterm pauses while it is off screen), so there it is the output its
+    // socket brought.
+    const received = [];
+    page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => received.push(String(payload))));
+    const terminalShows = async (text, timeout = 30_000) => {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const shown = await page.evaluate((wanted) => {
+          const terminal = document.querySelector("#terminal-xterm");
+          if (!terminal?.checkVisibility()) return null;
+          return terminal.querySelector(".xterm-rows")?.textContent.replace(/\u00a0/gu, " ").includes(wanted) ?? false;
+        }, text);
+        if (shown === true || (shown === null && received.some((payload) => payload.includes(text)))) return;
+        if (Date.now() > deadline) throw new Error(`the terminal never showed ${JSON.stringify(text)}`);
+        await page.waitForTimeout(50);
+      }
+    };
+    const shows = (text) => terminalShows(text);
     const lens = () => page.locator(".terminal-stage").getAttribute("data-lens");
     const expectScrollBottoms = async (wanted, message) => {
       const deadline = Date.now() + 3000;

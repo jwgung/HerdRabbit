@@ -193,6 +193,24 @@ try {
       };
     });
     const page = await context.newPage();
+    // What the terminal shows. A terminal hidden under the chat draws no rows
+    // (xterm pauses while it is off screen), so there it is the output its
+    // socket brought.
+    const received = [];
+    page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => received.push(String(payload))));
+    const terminalShows = async (text, timeout = 30_000) => {
+      const deadline = Date.now() + timeout;
+      for (;;) {
+        const shown = await page.evaluate((wanted) => {
+          const terminal = document.querySelector("#terminal-xterm");
+          if (!terminal?.checkVisibility()) return null;
+          return terminal.querySelector(".xterm-rows")?.textContent.replace(/\u00a0/gu, " ").includes(wanted) ?? false;
+        }, text);
+        if (shown === true || (shown === null && received.some((payload) => payload.includes(text)))) return;
+        if (Date.now() > deadline) throw new Error(`the terminal never showed ${JSON.stringify(text)}`);
+        await page.waitForTimeout(50);
+      }
+    };
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const input = page.locator("#terminal-input");
@@ -204,7 +222,7 @@ try {
     const clear = async () => { await input.fill(""); await expandedIs(page, false); };
 
     await page.goto(`${url}/?pane=${encodeURIComponent("w1:p1")}`);
-    await page.waitForFunction(() => document.querySelector("#terminal-xterm .xterm-rows")?.textContent.includes("ready terminal"));
+    await terminalShows("ready terminal");
     await page.waitForFunction(() => document.querySelector("#lens-chat").getAttribute("aria-disabled") === "false");
     if ((await page.locator(".terminal-stage").getAttribute("data-lens")) !== "terminal") await showLens(page, "terminal");
 

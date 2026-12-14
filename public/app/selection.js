@@ -292,7 +292,7 @@ export function createSelection(deps) {
     applyLiveStatus(event);
     pruneAcknowledgedCompletions();
     if (state.selectedPaneId) acknowledgePaneCompletion(state.selectedPaneId);
-    if (!renameIsOpen()) renderNavigation();
+    if (!renameIsOpen()) renderNavigation({ ifChanged: true });
     const selected = selectedRecords();
     renderPaneHeading(selected.pane, selected.tab, selected.workspace);
   }
@@ -331,7 +331,7 @@ export function createSelection(deps) {
       choosePane();
       pruneAcknowledgedCompletions();
       if (state.selectedPaneId) acknowledgePaneCompletion(state.selectedPaneId);
-      if (!renameIsOpen()) renderNavigation();
+      if (!renameIsOpen()) renderNavigation({ ifChanged: true });
       const selected = selectedRecords();
       renderPaneHeading(selected.pane, selected.tab, selected.workspace);
       const gridBefore = deps.shownPaneView;
