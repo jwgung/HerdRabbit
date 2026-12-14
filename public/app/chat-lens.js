@@ -1,18 +1,18 @@
-import { createTerminalFind, isFindShortcut } from "../terminal-find.js?v=1.4.72";
-import { createChatLens } from "../chat/chat-view.js?v=1.4.72";
-import { createChatImages } from "../chat/chat-images.js?v=1.4.72";
-import { createImageViewer } from "../chat/image-viewer.js?v=1.4.72";
-import { createChatFind } from "../chat/chat-find.js?v=1.4.72";
-import { createWbsView } from "../wbs/wbs-view.js?v=1.4.72";
-import { composerPlaceholder, createPromptDock, sharedPromptWatch } from "../chat/prompt-card.js?v=1.4.72";
-import { paneServerId } from "../ui-model.js?v=1.4.72";
-import { chatPressTakesComposer } from "../lens-preference.js?v=1.4.72";
+import { createTerminalFind, isFindShortcut } from "../terminal-find.js?v=1.4.74";
+import { createChatLens } from "../chat/chat-view.js?v=1.4.74";
+import { createChatImages } from "../chat/chat-images.js?v=1.4.74";
+import { createImageViewer } from "../chat/image-viewer.js?v=1.4.74";
+import { createChatFind } from "../chat/chat-find.js?v=1.4.74";
+import { createWbsView } from "../wbs/wbs-view.js?v=1.4.74";
+import { composerPlaceholder, createPromptDock, sharedPromptWatch } from "../chat/prompt-card.js?v=1.4.74";
+import { paneServerId } from "../ui-model.js?v=1.4.74";
+import { chatPressTakesComposer } from "../lens-preference.js?v=1.4.74";
 import {
   chatScale,
   pinchedChatFontSize,
   readChatFontSize,
   writeChatFontSize,
-} from "../chat-font-preference.js?v=1.4.72";
+} from "../chat-font-preference.js?v=1.4.74";
 
 // The Chat lens, the prompt dock, find in the terminal and in the conversation,
 // and the chat's text size. `deps` hands in what lives in app.js; its functions
@@ -273,11 +273,15 @@ export function createChatPanel(deps) {
     // scrolled clear of it whatever the bar's size.
     coverRows: () => {
       const xterm = state.renderedGrid ? ".pane-grid-cell.is-focused .pane-grid-terminal" : "#terminal-xterm";
-      const row = document.querySelector(`${xterm} .xterm-rows > div`)?.getBoundingClientRect();
       const screen = document.querySelector(`${xterm} .xterm-screen`)?.getBoundingClientRect();
+      // The DOM renderer has a row to measure; the WebGL one draws its rows on
+      // a canvas, so the screen's height over its rows is a row.
+      const rows = findTerminal()?.drawn?.rows;
+      const rowHeight = document.querySelector(`${xterm} .xterm-rows > div`)?.getBoundingClientRect().height
+        ?? (screen && rows ? screen.height / rows : 0);
       const bar = terminalFindForm.getBoundingClientRect();
-      if (!row || !screen || row.height <= 0 || terminalFindForm.hidden) return undefined;
-      return Math.max(0, Math.min(20, Math.ceil((bar.bottom - screen.top) / row.height)));
+      if (!screen || !(rowHeight > 0) || terminalFindForm.hidden) return undefined;
+      return Math.max(0, Math.min(20, Math.ceil((bar.bottom - screen.top) / rowHeight)));
     },
     onHighlight: (marks) => {
       // in a grid, the focused cell's own terminal; the one marked before lets its marks go
