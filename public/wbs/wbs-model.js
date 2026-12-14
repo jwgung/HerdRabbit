@@ -82,7 +82,7 @@ const PR_TONES = { OPEN: "run", CLOSED: "stop", MERGED: "done" };
 // or null; output from before it existed has none): its number, the state's
 // label and tone ("done" merged, "run" open, "stop" closed), and its link when
 // that is a web address. A state other than those three has no label and the
-// tone "unknown" (drawn muted, as a bare "PR #N").
+// tone "unknown" (drawn in the muted colour, as a bare "PR #N").
 export function taskPullRequest(task) {
   const pr = task?.pull_request;
   if (!pr || typeof pr !== "object" || !Number.isInteger(pr.number) || pr.number <= 0) return null;

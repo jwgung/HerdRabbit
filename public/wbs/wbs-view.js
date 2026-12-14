@@ -126,8 +126,13 @@ function taskRefs(document, task, { links = true } = {}) {
 }
 
 // The issue and pull request links of a Task's own screen, into its meta line.
+// An issue link whose address has no /issues/N (a Notion page, say) is still
+// there, as "Issue".
 function appendTaskLinks(document, meta, task) {
-  for (const ref of taskRefList(task)) {
+  const list = taskRefList(task);
+  const href = taskLink(task);
+  if (href && !list.some((ref) => ref.kind === "issue")) list.unshift({ kind: "issue", text: "Issue", full: "Issue", href, title: "Issue", tone: "" });
+  for (const ref of list) {
     if (ref.href || ref.kind === "pr") meta.append(refNode(document, ref, { full: true, className: "wbs-link wbs-ref" }));
   }
 }

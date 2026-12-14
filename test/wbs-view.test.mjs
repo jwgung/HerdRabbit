@@ -324,6 +324,21 @@ test("a Task shows its issue number and pull request: links beside a name, text 
   }
 });
 
+test("an issue address without /issues/N is an Issue link without a number, and a pull request address is not an issue", () => {
+  const document = fakeDocument();
+  const base = LIST.find((task) => task.key === "demo-repo/task-4");
+  for (const render of [renderTaskSteps, renderTaskPlan]) {
+    const notion = render(document, { ...base, pull_request: null, task: { issue_url: "https://www.notion.so/ws/Task-abc123" } });
+    assert.deepEqual(all(notion, "wbs-link").map((link) => [link.textContent, link.getAttribute("href")]), [["Issue", "https://www.notion.so/ws/Task-abc123"]]);
+    const pull = render(document, { ...base, pull_request: null, task: { issue_url: "https://github.com/o/r/pull/9" } });
+    assert.deepEqual(all(pull, "wbs-link").map((link) => link.textContent), ["Issue"], "still a link, but no number");
+    assert.equal(all(render(document, { ...base, pull_request: null, task: {} }), "wbs-link").length, 0);
+  }
+  // a row has no number for either
+  const row = renderTable(document, [{ ...base, pull_request: null, task: { issue_url: "https://github.com/o/r/pull/9" } }]);
+  assert.equal(all(row, "wbs-refs").length, 0);
+});
+
 test("a phone shows task cards, then a task's steps, then one step's record", () => {
   const document = fakeDocument();
   const cards = renderCards(document, LIST);

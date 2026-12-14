@@ -768,8 +768,8 @@ button.wbs-gantt-label:hover {
   color: var(--accent);
 }
 
-/* "#12" and "PR #34 Merged" beside a Task's name: small, never squeezing the name out */
-/* The numbers are never hidden or cut: the name gives way first (down to about 8em),
+/* "#12" and "PR #34" beside a Task's name (the state is the number's colour; the Task's own screens have the words).
+   The numbers are never hidden or cut: the name gives way first (down to about 8em),
    and in a gantt row the flag badges before that (see .wbs-attention-dot). */
 .wbs-refs {
   flex: 0 0 auto;
