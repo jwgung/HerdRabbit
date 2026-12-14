@@ -251,10 +251,6 @@ button.wbs-gantt-label:hover {
   background: var(--hover-surface);
 }
 
-.wbs-task-toggle {
-  font-weight: 600;
-}
-
 .wbs-step-open {
   padding-left: var(--space-6);
   color: var(--muted);
@@ -268,10 +264,58 @@ button.wbs-gantt-label:hover {
   color: var(--text);
 }
 
-.wbs-caret {
+/* A Task row: the arrow folds its Steps, the name opens its plan. */
+.wbs-task-line {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.wbs-task-toggle {
   flex: 0 0 auto;
-  width: 12px;
+  width: 24px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.wbs-plan-open,
+.wbs-story-open {
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbs-plan-open {
+  flex: 0 1 auto;
+  min-height: 28px;
+  font-weight: 600;
+}
+
+.wbs-task-toggle:hover {
+  background: var(--hover-surface);
+  color: var(--text);
+}
+
+.wbs-plan-open:hover .wbs-name,
+.wbs-plan-open:hover,
+.wbs-story-open:hover {
+  text-decoration: underline;
 }
 
 .wbs-track {
@@ -381,7 +425,6 @@ button.wbs-gantt-label:hover {
 }
 
 /* A Task's name opens its Steps under it; a Step opens its record. */
-.wbs-table .wbs-task-toggle,
 .wbs-table .wbs-step-open {
   width: 100%;
   min-height: 28px;
@@ -395,10 +438,6 @@ button.wbs-gantt-label:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.wbs-table .wbs-task-toggle {
-  font-weight: 600;
 }
 
 .wbs-table tr.is-step td {
@@ -473,6 +512,124 @@ button.wbs-gantt-label:hover {
 .wbs-card.tone-run { border-left-color: var(--wbs-run); }
 .wbs-card.tone-warning { border-left-color: var(--wbs-run); }
 .wbs-card.tone-danger { border-left-color: var(--wbs-stop); }
+
+/* Plans: a Story's Tasks, a Task's Steps with their details. */
+.wbs-plan-list,
+.wbs-plan-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wbs-plan-item {
+  width: 100%;
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--card-surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbs-plan-item:hover {
+  border-color: var(--hover-line);
+}
+
+.wbs-plan-item.tone-done { border-left-color: var(--wbs-done); }
+.wbs-plan-item.tone-run { border-left-color: var(--wbs-run); }
+.wbs-plan-item.tone-warning { border-left-color: var(--wbs-run); }
+.wbs-plan-item.tone-danger { border-left-color: var(--wbs-stop); }
+
+.wbs-plan-item-top {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  font-weight: 600;
+}
+
+.wbs-plan-item-top .wbs-count {
+  margin-left: auto;
+}
+
+.wbs-intent {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-sm);
+}
+
+.wbs-plan-step {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.wbs-plan-step:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.wbs-plan-step-open {
+  width: 100%;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wbs-plan-step-open:hover .wbs-name {
+  text-decoration: underline;
+}
+
+.wbs-plan-step-open .wbs-count {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.wbs-plan-step-id {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--font-xs);
+  font-weight: 400;
+}
+
+.wbs-plan-step .wbs-text {
+  margin: 0;
+  font-size: var(--font-sm);
+}
+
+.wbs-plan-facts {
+  margin: 0;
+  font-size: var(--font-xs);
+}
+
+.wbs-plan-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+
+.wbs-plan-toggle + .wbs-plan-steps {
+  margin: 0 0 var(--space-3);
+}
 
 .wbs-card:hover {
   border-color: var(--hover-line);
@@ -647,7 +804,11 @@ button.wbs-gantt-label:hover {
 /* Touch: a press lands on 44px or more. */
 @media (hover: none) {
   button.wbs-gantt-label,
-  .wbs-table .wbs-task-toggle,
+  .wbs-task-toggle,
+  .wbs-plan-open,
+  .wbs-story-open,
+  .wbs-plan-step-open,
+  .wbs-plan-toggle,
   .wbs-table .wbs-step-open,
   .wbs-back,
   .wbs-close,

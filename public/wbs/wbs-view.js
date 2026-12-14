@@ -76,8 +76,27 @@ function stepMark(document, step) {
   });
 }
 
+// A Story's name opens its plan: the Tasks in it.
 function storyHeading(document, story, tag = "h3") {
-  return el(document, tag, { className: "wbs-story", text: story ?? NO_STORY });
+  const heading = el(document, tag, { className: "wbs-story" });
+  heading.append(el(document, "button", {
+    className: "wbs-story-open",
+    text: story ?? NO_STORY,
+    attrs: { type: "button", "data-action": "story", "data-story": story ?? "" },
+  }));
+  return heading;
+}
+
+// A Task row's head: the arrow folds its Steps, the name opens its plan.
+function taskHead(document, task, expanded) {
+  const toggle = el(document, "button", {
+    className: "wbs-task-toggle",
+    text: expanded ? "▾" : "▸",
+    attrs: { type: "button", "data-action": "toggle", "data-key": task.key, "aria-expanded": String(expanded), "aria-label": `Steps of ${taskTitle(task)}` },
+  });
+  const plan = el(document, "button", { className: "wbs-plan-open", attrs: { type: "button", "data-action": "plan", "data-key": task.key } });
+  plan.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
+  return [toggle, plan];
 }
 
 function percent(fraction) {
@@ -126,13 +145,8 @@ export function renderGantt(document, tasks, { now, open = new Set(), selected =
     for (const task of group.tasks) {
       const expanded = open.has(task.key);
       const row = el(document, "div", { className: `wbs-gantt-row is-task tone-${taskTone(task)}` });
-      const label = el(document, "button", {
-        className: "wbs-gantt-label wbs-task-toggle",
-        attrs: { type: "button", "data-action": "toggle", "data-key": task.key, "aria-expanded": String(expanded) },
-      });
-      label.append(el(document, "span", { className: "wbs-caret", text: expanded ? "▾" : "▸", attrs: { "aria-hidden": "true" } }),
-        el(document, "span", { className: "wbs-name", text: taskTitle(task) }),
-        el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
+      const label = el(document, "div", { className: "wbs-gantt-label wbs-task-line" });
+      label.append(...taskHead(document, task, expanded), el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
       if (!isActiveTask(task) && lifecycleLabel(task)) label.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       // the Step each flag is on shows in its own row
       label.append(attentionBadges(document, task, { withStep: false }));
@@ -187,14 +201,10 @@ export function renderTable(document, tasks, { open = new Set(), selected = null
       const expanded = open.has(task.key);
       const row = el(document, "tr", { className: `is-task tone-${taskTone(task)}` });
       const name = el(document, "th", { attrs: { scope: "row" } });
-      const toggle = el(document, "button", {
-        className: "wbs-task-toggle",
-        attrs: { type: "button", "data-action": "toggle", "data-key": task.key, "aria-expanded": String(expanded) },
-      });
-      toggle.append(el(document, "span", { className: "wbs-caret", text: expanded ? "▾" : "▸", attrs: { "aria-hidden": "true" } }),
-        el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
-      name.append(toggle);
-      if (!isActiveTask(task) && lifecycleLabel(task)) name.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
+      const head = el(document, "span", { className: "wbs-task-line" });
+      head.append(...taskHead(document, task, expanded));
+      name.append(head);
+      if (!isActiveTask(task) && lifecycleLabel(task)) head.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       const stages = el(document, "td");
       stages.append(stageBar(document, task));
       const current = currentStep(task);
@@ -267,18 +277,30 @@ function backButton(document, text) {
 }
 
 // One Task's Steps: each with its state, how long it took, and its flags.
-export function renderTaskSteps(document, task, { back = true } = {}) {
+// Its title opens the Task's plan; "Plan" opens every Step's details here.
+export function renderTaskSteps(document, task, { back = "Tasks", plan = false } = {}) {
   const box = el(document, "div", { className: "wbs-task" });
-  if (back) box.append(backButton(document, "Tasks"));
+  if (back) box.append(backButton(document, back));
   const head = el(document, "div", { className: "wbs-task-head" });
-  head.append(el(document, "h3", { className: "wbs-task-title", text: taskTitle(task) }));
+  const title = el(document, "h3", { className: "wbs-task-title" });
+  title.append(el(document, "button", { className: "wbs-plan-open", text: taskTitle(task), attrs: { type: "button", "data-action": "plan", "data-key": task.key } }));
+  head.append(title);
   const meta = el(document, "p", { className: "wbs-task-meta" });
   meta.append(el(document, "span", { className: "wbs-count", text: `${taskProgress(task).text} steps done` }));
   if (lifecycleLabel(task)) meta.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
   const link = taskLink(task);
   if (link) meta.append(el(document, "a", { className: "wbs-link", text: "Issue", attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
   head.append(meta, stageBar(document, task));
+  const intent = textOf(task.intent);
+  if (intent) head.append(el(document, "p", { className: "wbs-intent", text: intent }));
   box.append(head);
+  const planToggle = el(document, "button", {
+    className: "text-button wbs-plan-toggle",
+    attrs: { type: "button", "data-action": "steps-plan", "data-key": task.key, "aria-expanded": String(plan) },
+  });
+  planToggle.append(el(document, "span", { text: plan ? "▾" : "▸", attrs: { "aria-hidden": "true" } }), el(document, "span", { text: "Plan" }));
+  box.append(planToggle);
+  if (plan) box.append(renderPlanSteps(document, task));
   const list = el(document, "ul", { className: "wbs-step-list" });
   for (const step of taskSteps(task)) {
     const item = el(document, "li");
@@ -298,10 +320,7 @@ export function renderTaskSteps(document, task, { back = true } = {}) {
 // was recorded of it.
 export function renderStepDetail(document, task, step, { now, back = "Steps", close = false } = {}) {
   const box = el(document, "div", { className: "wbs-step" });
-  const top = el(document, "div", { className: "wbs-step-top" });
-  if (back) top.append(backButton(document, back));
-  if (close) top.append(el(document, "button", { className: "text-button wbs-close", text: "Close", attrs: { type: "button", "data-action": "close" } }));
-  box.append(top);
+  box.append(panelTop(document, back, close));
   box.append(el(document, "p", { className: "wbs-step-task", text: taskTitle(task) }));
   const title = el(document, "h3", { className: "wbs-step-title" });
   title.append(stepMark(document, step), el(document, "span", { text: step.title ?? step.id }));
@@ -336,6 +355,99 @@ export function renderStepDetail(document, task, step, { now, back = "Steps", cl
   if (Array.isArray(step.depends_on) && step.depends_on.length) add("After", step.depends_on.join(", "));
   add("Note", typeof step.note === "string" ? step.note : "");
   section("Record", record);
+  return box;
+}
+
+function panelTop(document, back, close) {
+  const top = el(document, "div", { className: "wbs-step-top" });
+  if (back) top.append(backButton(document, back));
+  if (close) top.append(el(document, "button", { className: "text-button wbs-close", text: "Close", attrs: { type: "button", "data-action": "close" } }));
+  return top;
+}
+
+function textOf(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function countOf(value) {
+  if (Array.isArray(value)) return value.length;
+  return Number.isFinite(value) ? value : 0;
+}
+
+// A Story's plan: each of its Tasks with what it is for and how far it got.
+export function renderStoryPlan(document, story, tasks, { back = null, close = false } = {}) {
+  const box = el(document, "div", { className: "wbs-step wbs-plan" });
+  box.append(panelTop(document, back, close));
+  box.append(el(document, "p", { className: "wbs-step-task", text: "Story plan" }));
+  box.append(el(document, "h3", { className: "wbs-step-title", text: story ?? NO_STORY }));
+  const done = tasks.filter((task) => { const { done: d, total } = taskProgress(task); return total > 0 && d === total; }).length;
+  box.append(el(document, "p", { className: "wbs-step-state", text: `${done}/${tasks.length} tasks done` }));
+  const list = el(document, "ul", { className: "wbs-plan-list" });
+  for (const task of tasks) {
+    const item = el(document, "li");
+    const button = el(document, "button", { className: `wbs-plan-item tone-${taskTone(task)}`, attrs: { type: "button", "data-action": "plan", "data-key": task.key } });
+    const top = el(document, "span", { className: "wbs-plan-item-top" });
+    top.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }),
+      el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
+    if (lifecycleLabel(task)) top.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
+    button.append(top);
+    const intent = textOf(task.intent);
+    if (intent) button.append(el(document, "span", { className: "wbs-intent", text: intent }));
+    if (taskAttention(task).length) button.append(attentionBadges(document, task));
+    item.append(button);
+    list.append(item);
+  }
+  box.append(list);
+  return box;
+}
+
+// Every Step of a Task in order, with what it does and when it counts as done.
+export function renderPlanSteps(document, task) {
+  const list = el(document, "ol", { className: "wbs-plan-steps" });
+  for (const step of taskSteps(task)) {
+    const item = el(document, "li", { className: `wbs-plan-step tone-${stepTone(step)}` });
+    const open = el(document, "button", { className: "wbs-plan-step-open", attrs: { type: "button", "data-action": "step", "data-key": task.key, "data-step": step.id } });
+    open.append(stepMark(document, step), el(document, "span", { className: "wbs-plan-step-id", text: step.id }),
+      el(document, "span", { className: "wbs-name", text: step.title ?? step.id }),
+      el(document, "span", { className: "wbs-count", text: stepStateLabel(step) }));
+    item.append(open);
+    const detail = textOf(step.detail);
+    if (detail) item.append(el(document, "p", { className: "wbs-text", text: detail }));
+    const verify = textOf(step.verify);
+    if (verify) item.append(el(document, "p", { className: "wbs-text wbs-verify", text: `Done when: ${verify}` }));
+    const facts = [];
+    if (Array.isArray(step.depends_on) && step.depends_on.length) facts.push(`After ${step.depends_on.join(", ")}`);
+    if (textOf(step.agent)) facts.push(`Agent ${textOf(step.agent)}`);
+    if (facts.length) item.append(el(document, "p", { className: "wbs-muted wbs-plan-facts", text: facts.join(" · ") }));
+    list.append(item);
+  }
+  return list;
+}
+
+// A Task's plan: its issue, what it is for, its revisions, and every Step.
+export function renderTaskPlan(document, task, { back = null, close = false } = {}) {
+  const box = el(document, "div", { className: "wbs-step wbs-plan" });
+  box.append(panelTop(document, back, close));
+  box.append(el(document, "p", { className: "wbs-step-task", text: task.story ? `Task plan · ${task.story}` : "Task plan" }));
+  box.append(el(document, "h3", { className: "wbs-step-title", text: taskTitle(task) }));
+  const meta = el(document, "p", { className: "wbs-step-state" });
+  meta.append(el(document, "span", { className: "wbs-count", text: `${taskProgress(task).text} steps done` }));
+  if (lifecycleLabel(task)) meta.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
+  const link = taskLink(task);
+  if (link) meta.append(el(document, "a", { className: "wbs-link", text: "Issue", attrs: { href: link, target: "_blank", rel: "noopener noreferrer" } }));
+  box.append(meta);
+  const section = (heading, body) => {
+    const part = el(document, "section", { className: "wbs-section" });
+    part.append(el(document, "h4", { text: heading }));
+    part.append(typeof body === "string" ? el(document, "p", { className: "wbs-text", text: body }) : body);
+    box.append(part);
+  };
+  section("Intent", textOf(task.intent) || "No intent recorded.");
+  const revision = Number.isFinite(task.revision) ? `Revision ${task.revision}` : "";
+  const pending = countOf(task.pending_revisions);
+  const revisions = [revision, pending ? `${pending} pending revision${pending === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+  if (revisions) section("Revisions", revisions);
+  section("Steps", renderPlanSteps(document, task));
   return box;
 }
 
@@ -375,31 +487,72 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
   let pending = null;
   let drawnAt = 0;
   let mode = "gantt";
-  // A phone's place: the cards, one Task's Steps, or one Step.
-  let screen = { task: null, step: null };
-  // The gantt's open Tasks: the user's choice, else open while in progress.
+  // What is open, newest last: a Story's plan, a Task's plan, a Task's Steps
+  // (a phone's), one Step. A phone shows the last of `screens` (none: the
+  // cards); a desktop shows the last of `side` beside the gantt or table.
+  let screens = [];
+  let side = [];
+  // a phone's Steps screen with the Task's plan opened over its Steps
+  let stepsPlan = false;
+  // The open Tasks of the gantt and the table: the user's choice, else open while in progress.
   const toggled = new Map();
-  let wide = { key: null, step: null };
 
   const findTask = (key) => tasks?.find((task) => task?.key === key) ?? null;
   const findStep = (task, id) => taskSteps(task).find((step) => step.id === id) ?? null;
+  const findStory = (name) => storyGroups(tasks ?? []).find((group) => (group.story ?? "") === name) ?? null;
 
   function openKeys() {
     return new Set((tasks ?? []).filter((task) => toggled.get(task.key) ?? isActiveTask(task)).map((task) => task.key));
+  }
+
+  // An entry with what it points at, or null once the record lost it.
+  function resolve(entry) {
+    if (entry.kind === "story") {
+      const group = findStory(entry.story);
+      return group && { entry, group };
+    }
+    const task = findTask(entry.key);
+    if (!task) return null;
+    if (entry.kind !== "step") return { entry, task };
+    const step = findStep(task, entry.step);
+    return step && { entry, task, step };
+  }
+
+  // The entries up to the first one the record lost.
+  function live(entries) {
+    const kept = [];
+    for (const entry of entries) {
+      const found = resolve(entry);
+      if (!found) break;
+      kept.push(found);
+    }
+    return kept;
+  }
+
+  const BACK_TEXT = { story: "Story", plan: "Plan", task: "Steps", step: "Step" };
+  const backText = (shown) => shown.length > 1 ? BACK_TEXT[shown.at(-2).entry.kind] : null;
+  const SIDE_LABEL = { story: "Story plan", plan: "Task plan", step: "Step" };
+
+  function renderEntry({ entry, group, task, step }, back, close, time) {
+    if (entry.kind === "story") return renderStoryPlan(document, group.story, group.tasks, { back, close });
+    if (entry.kind === "plan") return renderTaskPlan(document, task, { back, close });
+    if (entry.kind === "task") return renderTaskSteps(document, task, { back: back ?? "Tasks", plan: stepsPlan });
+    return renderStepDetail(document, task, step, { now: time, back, close });
   }
 
   // The element that had the focus, found again after a redraw by what it does.
   function focusKey() {
     const active = document.activeElement;
     if (!active || !root.contains?.(active) || !active.dataset?.action) return null;
-    return [active.dataset.action, active.dataset.key ?? "", active.dataset.step ?? "", active.dataset.mode ?? ""];
+    return [active.dataset.action, active.dataset.key ?? "", active.dataset.step ?? "", active.dataset.mode ?? "", active.dataset.story ?? ""];
   }
 
   function refocus(key) {
     if (!key) return;
-    const [action, task, step, which] = key;
+    const [action, task, step, which, story] = key;
     const match = [...root.querySelectorAll("[data-action]")].find((node) => node.dataset.action === action &&
-      (node.dataset.key ?? "") === task && (node.dataset.step ?? "") === step && (node.dataset.mode ?? "") === which);
+      (node.dataset.key ?? "") === task && (node.dataset.step ?? "") === step && (node.dataset.mode ?? "") === which &&
+      (node.dataset.story ?? "") === story);
     match?.focus({ preventScroll: true });
   }
 
@@ -416,26 +569,28 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     const scroll = body.scrollTop;
     const time = now();
     let content;
-    let side = null;
+    let panel = null;
     if (!tasks.length) {
       content = el(document, "p", { className: "wbs-empty", text: "No plans recorded yet." });
     } else if (phone) {
-      const task = screen.task ? findTask(screen.task) : null;
-      const step = task && screen.step ? findStep(task, screen.step) : null;
-      if (task && step) content = renderStepDetail(document, task, step, { now: time });
-      else if (task) content = renderTaskSteps(document, task);
-      else content = renderCards(document, tasks);
-      if (!task) screen = { task: null, step: null };
+      const shown = live(screens);
+      screens = shown.map(({ entry }) => entry);
+      content = shown.length ? renderEntry(shown.at(-1), backText(shown) ?? "Tasks", false, time) : renderCards(document, tasks);
     } else {
-      content = mode === "table" ? renderTable(document, tasks, { open: openKeys(), selected: wide })
-        : renderGantt(document, tasks, { now: time, open: openKeys(), selected: wide });
-      const task = wide.key ? findTask(wide.key) : null;
-      const step = task && wide.step ? findStep(task, wide.step) : null;
-      if (step) side = renderStepDetail(document, task, step, { now: time, back: null, close: true });
+      const shown = live(side);
+      side = shown.map(({ entry }) => entry);
+      const top = side.at(-1);
+      const selected = top?.kind === "step" ? top : null;
+      content = mode === "table" ? renderTable(document, tasks, { open: openKeys(), selected })
+        : renderGantt(document, tasks, { now: time, open: openKeys(), selected });
+      if (shown.length) {
+        panel = renderEntry(shown.at(-1), backText(shown), true, time);
+        detail.setAttribute("aria-label", SIDE_LABEL[top.kind]);
+      }
     }
     body.replaceChildren(content);
-    detail.hidden = side === null;
-    detail.replaceChildren(...(side ? [side] : []));
+    detail.hidden = panel === null;
+    detail.replaceChildren(...(panel ? [panel] : []));
     body.scrollTop = scroll;
     refocus(keep);
   }
@@ -447,17 +602,40 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     body.focus?.({ preventScroll: true });
   }
 
+  // A desktop opened something: from the panel, on top of what it shows;
+  // from the gantt or table, in its place (pressed again, it closes).
+  function openBeside(entry, fromPanel) {
+    const same = (other) => other && other.kind === entry.kind && other.key === entry.key && other.step === entry.step && other.story === entry.story;
+    if (fromPanel) side = [...side, entry];
+    else side = side.length === 1 && same(side[0]) ? [] : [entry];
+    draw();
+    if (fromPanel) detail.scrollTop = 0;
+  }
+
+  function open(entry, target) {
+    if (compact()) {
+      if (entry.kind === "task") stepsPlan = false;
+      screens = [...screens, entry];
+      moved();
+    } else {
+      openBeside(entry, Boolean(detail.contains?.(target)));
+    }
+  }
+
   root.addEventListener("click", (event) => {
     const target = event.target?.closest?.("[data-action]");
     if (!target || !root.contains?.(target)) return;
-    const { action, key, step, mode: which } = target.dataset;
+    const { action, key, step, mode: which, story } = target.dataset;
     if (action === "mode" && (which === "gantt" || which === "table")) { mode = which; draw(); }
     else if (action === "toggle") { toggled.set(key, !openKeys().has(key)); draw(); }
-    else if (action === "task") { screen = { task: key, step: null }; moved(); }
-    else if (action === "step" && compact()) { screen = { task: key, step }; moved(); }
-    else if (action === "step") { wide = wide.key === key && wide.step === step ? { key: null, step: null } : { key, step }; draw(); }
-    else if (action === "close") { wide = { key: null, step: null }; draw(); }
-    else if (action === "back") { screen = screen.step ? { task: screen.task, step: null } : { task: null, step: null }; moved(); }
+    else if (action === "steps-plan") { stepsPlan = !stepsPlan; draw(); }
+    else if (action === "story") open({ kind: "story", story: story ?? "" }, target);
+    else if (action === "plan") open({ kind: "plan", key }, target);
+    else if (action === "task") open({ kind: "task", key }, target);
+    else if (action === "step") open({ kind: "step", key, step }, target);
+    else if (action === "close") { side = []; draw(); }
+    else if (action === "back" && compact()) { screens = screens.slice(0, -1); moved(); }
+    else if (action === "back") { side = side.slice(0, -1); draw(); }
   });
 
   async function load() {

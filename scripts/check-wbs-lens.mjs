@@ -152,6 +152,33 @@ try {
       assert.match(await pane.locator(".wbs-side").innerText(), /Keep the old error codes/u);
       assert.ok(await pane.locator(".wbs-table").isVisible(), "the table stays beside the record");
       await shot(page, "desktop-table-step");
+      // a Story's name opens its plan; a Task in it opens the Task's plan, and a Step there its record
+      await pane.locator(".wbs-side .wbs-close").click();
+      await pane.locator('.settings-choice[data-mode="gantt"]').click();
+      await pane.locator(".wbs-gantt").waitFor({ state: "visible" });
+      await pane.locator(`.wbs-gantt .wbs-story-open[data-story=${JSON.stringify(blockedTask.story)}]`).click();
+      await pane.locator('.wbs-side[aria-label="Story plan"] .wbs-plan-item').first().waitFor({ state: "visible" });
+      const storyTasks = list.filter((task) => task.story === blockedTask.story);
+      assert.equal(await pane.locator(".wbs-side .wbs-plan-item").count(), storyTasks.length);
+      await shot(page, "desktop-story-plan");
+      await pane.locator('.wbs-side .wbs-plan-item[data-key="demo-repo/task-6"]').click();
+      await pane.locator('.wbs-side[aria-label="Task plan"]').waitFor({ state: "visible" });
+      const plan = await pane.locator(".wbs-side").innerText();
+      for (const words of ["Intent", blockedTask.intent, "Pick the error shape", "Done when: Both routes answer"]) {
+        assert.ok(plan.includes(words), `the task plan shows ${words}`);
+      }
+      assert.equal(await pane.locator(".wbs-side .wbs-plan-step").count(), blockedTask.steps.length);
+      await shot(page, "desktop-task-plan");
+      await pane.locator(`.wbs-side .wbs-plan-step-open[data-step="${decide.id}"]`).click();
+      await pane.locator('.wbs-side[aria-label="Step"] .wbs-step-title').waitFor({ state: "visible" });
+      await pane.locator(".wbs-side .wbs-back").click();
+      await pane.locator('.wbs-side[aria-label="Task plan"]').waitFor({ state: "visible" });
+      // the arrow and the name are two buttons: the name leaves the rows folded as they were
+      const arrow = pane.locator('.wbs-gantt .wbs-task-toggle[data-key="demo-repo/task-6"]');
+      const expanded = await arrow.getAttribute("aria-expanded");
+      await pane.locator('.wbs-gantt .wbs-plan-open[data-key="demo-repo/task-6"]').click();
+      assert.equal(await arrow.getAttribute("aria-expanded"), expanded);
+      await pane.locator(".wbs-side .wbs-close").click();
       // the lens is polled only while shown: switching to the terminal stops it
       await showLens(page, "terminal");
       const before = listed;
@@ -171,6 +198,14 @@ try {
       await pane.locator(".wbs-step-row").first().waitFor({ state: "visible" });
       assert.equal(await pane.locator(".wbs-step-row").count(), blockedTask.steps.length);
       await shot(page, "phone-steps");
+      // the Task's intent sits over its Steps, and "Plan" opens every Step's details
+      assert.equal(await pane.locator(".wbs-task .wbs-intent").innerText(), blockedTask.intent);
+      await pane.locator(".wbs-plan-toggle").click();
+      await pane.locator(".wbs-plan-step").first().waitFor({ state: "visible" });
+      assert.equal(await pane.locator(".wbs-plan-step").count(), blockedTask.steps.length);
+      assert.ok(await pane.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), "the plan fits the width");
+      await shot(page, "phone-task-plan");
+      await pane.locator(".wbs-plan-toggle").click();
       await pane.locator(`.wbs-step-row[data-step="${decide.id}"]`).click();
       await pane.locator(".wbs-step-title").waitFor({ state: "visible" });
       const detail = await pane.locator(".wbs-step").innerText();
@@ -180,6 +215,12 @@ try {
       await shot(page, "phone-step");
       await pane.locator(".wbs-back").click();
       await pane.locator(".wbs-step-row").first().waitFor({ state: "visible" });
+      await pane.locator(".wbs-back").click();
+      await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
+      // a Story's heading opens its plan, and back returns to the cards
+      await pane.locator(".wbs-story-open").first().click();
+      await pane.locator(".wbs-plan-item").first().waitFor({ state: "visible" });
+      assert.equal(await pane.locator(".wbs-plan-item").count(), list.filter((task) => task.story === list[0].story).length);
       await pane.locator(".wbs-back").click();
       await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
     }

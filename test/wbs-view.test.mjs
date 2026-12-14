@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  createWbsView, renderCards, renderGantt, renderStepDetail, renderTable, renderTaskSteps,
+  createWbsView, renderCards, renderGantt, renderStepDetail, renderStoryPlan, renderTable, renderTaskPlan, renderTaskSteps,
 } from "../public/wbs/wbs-view.js";
 
 const LIST = JSON.parse(await readFile(new URL("./fixtures/wbs-list.json", import.meta.url), "utf8"));
@@ -167,6 +167,117 @@ test("the table opens a task's steps under it, and a step's record beside it", a
   assert.equal(all(root, "wbs-table").length, 1, "the table stays beside it");
   press(root, all(root, "wbs-close")[0]);
   assert.equal(all(root, "wbs-side")[0].hidden, true);
+});
+
+test("a story's plan lists its tasks, and a task's plan its issue, intent, revisions and every step", () => {
+  const document = fakeDocument();
+  const storyTasks = LIST.filter((task) => task.story === LIST[5].story);
+  const story = renderStoryPlan(document, LIST[5].story, storyTasks, { close: true });
+  assert.equal(all(story, "wbs-step-title")[0].textContent, LIST[5].story);
+  const items = all(story, "wbs-plan-item");
+  assert.equal(items.length, storyTasks.length);
+  const item6 = items.find((item) => item.dataset.key === "demo-repo/task-6");
+  assert.equal(item6.tagName, "BUTTON");
+  assert.equal(item6.dataset.action, "plan");
+  assert.match(item6.textContent, /5\/8/u);
+  assert.equal(all(item6, "wbs-intent")[0].textContent, LIST[5].intent);
+  assert.ok(all(item6, "ui-badge").length >= 1, "the task's flags");
+  assert.equal(all(story, "wbs-close").length, 1);
+
+  const task = { ...LIST[5], revision: 3, pending_revisions: [{ id: "r" }, { id: "s" }] };
+  const plan = renderTaskPlan(document, task, { back: "Story", close: true });
+  assert.equal(all(plan, "wbs-back").length, 1);
+  assert.equal(all(plan, "wbs-link")[0].getAttribute("href"), "https://example.com/issues/6");
+  const sections = all(plan, "wbs-section").map((section) => section.textContent);
+  assert.equal(sections[0], `Intent${LIST[5].intent}`);
+  assert.equal(sections[1], "RevisionsRevision 3 · 2 pending revisions");
+  const steps = all(plan, "wbs-plan-step");
+  assert.equal(steps.length, 8);
+  const decide = LIST[5].steps[5];
+  const open = all(steps[5], "wbs-plan-step-open")[0];
+  assert.equal(open.dataset.action, "step");
+  assert.equal(open.dataset.step, decide.id);
+  assert.equal(all(steps[5], "wbs-plan-step-id")[0].textContent, decide.id);
+  if (decide.detail) assert.match(steps[5].textContent, new RegExp(decide.detail.slice(0, 10), "u"));
+  if (decide.verify) assert.match(steps[5].textContent, /Done when: /u);
+  if (decide.agent) assert.match(steps[5].textContent, new RegExp(`Agent ${decide.agent}`, "u"));
+  // only http(s) issue links
+  const unsafe = renderTaskPlan(document, { ...LIST[5], task: { ...LIST[5].task, issue_url: "javascript:alert(1)" } });
+  assert.equal(all(unsafe, "wbs-link").length, 0);
+});
+
+test("on a desktop a story or a task name opens its plan beside the gantt, and the plan opens a step", async () => {
+  const { view } = viewFor();
+  view.show();
+  await settle();
+  const root = view.root;
+  const side = () => all(root, "wbs-side")[0];
+  // the arrow folds, the name opens the plan: two buttons
+  const toggle6 = () => all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6");
+  const plan6 = all(root, "wbs-plan-open").find((button) => button.dataset.key === "demo-repo/task-6");
+  assert.notEqual(toggle6(), plan6);
+  press(root, plan6);
+  assert.equal(side().hidden, false);
+  assert.equal(side().getAttribute("aria-label"), "Task plan");
+  assert.equal(toggle6().getAttribute("aria-expanded"), "true", "opening the plan leaves the steps as they were");
+  assert.equal(all(side(), "wbs-plan-step").length, 8);
+
+  press(root, all(root, "wbs-story-open").find((button) => button.dataset.story === LIST[5].story));
+  assert.equal(side().getAttribute("aria-label"), "Story plan");
+  press(root, all(side(), "wbs-plan-item").find((item) => item.dataset.key === "demo-repo/task-6"));
+  assert.equal(side().getAttribute("aria-label"), "Task plan");
+  assert.equal(all(side(), "wbs-back")[0].textContent, "‹Story");
+  press(root, all(side(), "wbs-plan-step-open")[5]);
+  assert.equal(side().getAttribute("aria-label"), "Step");
+  // drawn again (a poll, a relayout), what is open stays open
+  view.relayout();
+  view.relayout();
+  assert.equal(side().getAttribute("aria-label"), "Step");
+  assert.equal(all(side(), "wbs-back")[0].textContent, "‹Plan");
+  assert.equal(all(side(), "wbs-back")[0].textContent, "‹Plan");
+  press(root, all(side(), "wbs-back")[0]);
+  assert.equal(side().getAttribute("aria-label"), "Task plan");
+  press(root, all(side(), "wbs-back")[0]);
+  assert.equal(side().getAttribute("aria-label"), "Story plan");
+  press(root, all(side(), "wbs-close")[0]);
+  assert.equal(side().hidden, true);
+
+  // the table's names open the same plans
+  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "table"));
+  press(root, all(all(root, "wbs-table")[0], "wbs-plan-open").find((button) => button.dataset.key === "demo-repo/task-6"));
+  assert.equal(side().getAttribute("aria-label"), "Task plan");
+  press(root, all(all(root, "wbs-table")[0], "wbs-story-open")[0]);
+  assert.equal(side().getAttribute("aria-label"), "Story plan");
+});
+
+test("a phone opens a story's plan from its heading, and a task's steps show its intent and plan", async () => {
+  const { view } = viewFor({ compact: true });
+  view.show();
+  await settle();
+  const root = view.root;
+  press(root, all(root, "wbs-story-open").find((button) => button.dataset.story === LIST[5].story));
+  assert.equal(all(root, "wbs-plan-item").length, LIST.filter((task) => task.story === LIST[5].story).length);
+  assert.equal(all(root, "wbs-back")[0].textContent, "‹Tasks");
+  press(root, all(root, "wbs-plan-item").find((item) => item.dataset.key === "demo-repo/task-6"));
+  assert.equal(all(root, "wbs-plan-step").length, 8);
+  press(root, all(root, "wbs-back")[0]);
+  press(root, all(root, "wbs-back")[0]);
+  assert.equal(all(root, "wbs-card").length, LIST.length);
+
+  press(root, all(root, "wbs-card").find((card) => card.dataset.key === "demo-repo/task-6"));
+  assert.equal(all(root, "wbs-intent")[0].textContent, LIST[5].intent);
+  const toggle = () => all(root, "wbs-plan-toggle")[0];
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  assert.equal(all(root, "wbs-plan-step").length, 0);
+  press(root, toggle());
+  assert.equal(toggle().getAttribute("aria-expanded"), "true");
+  assert.equal(all(root, "wbs-plan-step").length, 8);
+  // the title opens the Task's plan; back returns to its Steps
+  press(root, all(root, "wbs-plan-open")[0]);
+  assert.equal(all(root, "wbs-step-row").length, 0);
+  assert.equal(all(root, "wbs-back")[0].textContent, "‹Steps");
+  press(root, all(root, "wbs-back")[0]);
+  assert.equal(all(root, "wbs-step-row").length, 8);
 });
 
 test("a phone shows task cards, then a task's steps, then one step's record", () => {
