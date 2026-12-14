@@ -1057,7 +1057,8 @@ export function createChatLens({ document = globalThis.document, stage, host, ch
   let cells = null;
   const gridPanes = new Set();
   // The lens and pane last told to onLensChange.
-  let reported = { lens: "terminal", paneId: null };
+  // `kind`: what the lens shows ("chat", "wbs"), null over the terminal.
+  let reported = { lens: "terminal", paneId: null, kind: null };
   // Lenses chosen on this page, ahead of storage (which may refuse to keep them).
   const chosen = new Map();
   const shortcut = /Mac|iPhone|iPad/u.test(globalThis.navigator?.platform ?? "") ? "Cmd+J" : "Ctrl+J";
@@ -1174,7 +1175,8 @@ export function createChatLens({ document = globalThis.document, stage, host, ch
     const next = paneId === null ? "terminal"
       : cells !== null ? cells.get(paneId)?.lens ?? "terminal"
         : wantedLens(paneId, available);
-    const changed = next !== reported.lens || paneId !== reported.paneId;
+    const shownKind = paneId === null || next !== "chat" ? null : kindOf(paneId);
+    const changed = next !== reported.lens || paneId !== reported.paneId || shownKind !== reported.kind;
     lens = next;
     const shown = cells !== null
       ? [...cells].filter(([, cell]) => cell.lens === "chat").map(([id]) => id)
@@ -1217,8 +1219,8 @@ export function createChatLens({ document = globalThis.document, stage, host, ch
     onCells(cells === null ? null : [...cells].map(([id, cell]) => ({ paneId: id, ...cell })), paneId);
     if (changed) {
       const previous = reported;
-      reported = { lens, paneId };
-      onLensChange(lens, paneId, previous);
+      reported = { lens, paneId, kind: shownKind };
+      onLensChange(lens, paneId, previous, shownKind);
     }
   }
 

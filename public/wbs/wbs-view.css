@@ -13,6 +13,13 @@
   display: block;
 }
 
+/* A WBS is read only: what the composer sends would go to wbs's own keys,
+   so it hides while the lens shows a WBS (app/chat-lens.js sets the body's
+   data-lens-view) and is back in the Terminal lens. The feedback line stays. */
+body[data-lens-view="wbs"] .input-composer {
+  display: none;
+}
+
 /* --- the view ------------------------------------------------------------ */
 
 .wbs-pane {

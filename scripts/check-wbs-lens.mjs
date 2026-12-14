@@ -104,6 +104,15 @@ try {
     if (!mobile) await showLens(page, "chat");
     const pane = page.locator('.wbs-pane[data-pane-id="w1:p1"]');
     await pane.waitFor({ state: "visible" });
+    // read only: no composer over the WBS
+    assert.equal(await page.locator(".input-composer").isVisible(), false, "the composer hides over the WBS");
+    if (mobile) {
+      // the phone's tab of this pane is named for its lens, with the WBS mark
+      const tab = page.locator('#pane-tabs [data-pane-id="w1:p1"]');
+      await tab.waitFor({ state: "visible" });
+      assert.equal((await tab.innerText()).trim(), "WBS");
+      assert.equal(await tab.locator(".agent-icon-wbs").count(), 1);
+    }
     // every title went in as text
     assert.equal(await pane.locator("b").count(), 0, "no markup from the record");
 
@@ -156,8 +165,12 @@ try {
       await pane.locator(".wbs-back").click();
       await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
     }
+    // the Terminal lens has its composer back
+    await showLens(page, "terminal");
+    await page.waitForFunction(() => document.querySelector(".terminal-stage").dataset.lens === "terminal");
+    assert.equal(await page.locator(".input-composer").isVisible(), true, "the composer is back over the terminal");
     assert.deepEqual(errors, []);
-    console.log({ mobile, wbsButton: true, shown: true });
+    console.log({ mobile, wbsButton: true, shown: true, composerHidden: true });
     await context.close();
   }
 } finally {

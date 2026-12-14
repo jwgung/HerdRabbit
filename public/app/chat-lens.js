@@ -98,7 +98,10 @@ export function createChatPanel(deps) {
     // chosen in one. They are drawn again, which hands them back here.
     onCellsChange: () => renderPaneViews(),
     onCells: (cells, paneId) => placePromptCards(cells, paneId),
-    onLensChange: (lens, paneId, previous) => {
+    onLensChange: (lens, paneId, previous, kind) => {
+      // A WBS is read only: the composer, whose words would go to wbs's
+      // keys, hides over it (public/wbs/wbs-view.css), and shows again in Terminal.
+      document.body.dataset.lensView = kind ?? "terminal";
       const grid = gridShown();
       // `previous` follows a pane renamed under it (a move to another workspace).
       // A grid cell's terminal is its own, not the single one, and Herdr's view

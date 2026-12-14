@@ -176,6 +176,22 @@ test("the WBS files are served and cached with the app, and the Chat button can 
   assert.match(page, /<button id="lens-chat"[\s\S]*?<svg class="lens-icon lens-icon-wbs"[\s\S]*?<span class="lens-label">Chat<\/span>/u);
 });
 
+test("over a WBS the composer hides, and a wbs pane's tab is named WBS", async () => {
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+  const [styles, lens, chat, views, icons] = await Promise.all([
+    read("../public/wbs/wbs-view.css"), read("../public/app/chat-lens.js"), read("../public/chat/chat-view.js"),
+    read("../public/app/pane-views.js"), read("../public/app/agent-icons.js"),
+  ]);
+  assert.match(styles, /body\[data-lens-view="wbs"\] \.input-composer \{\s*display: none;/u);
+  // what the lens shows goes on <body>, "terminal" over the terminal
+  assert.match(lens, /onLensChange: \(lens, paneId, previous, kind\) => \{[\s\S]*?document\.body\.dataset\.lensView = kind \?\? "terminal";/u);
+  // a pane turning from a chat into a WBS (or back) in the same lens is a change too
+  assert.match(chat, /shownKind !== reported\.kind/u);
+  assert.match(views, /label: wbs \? "WBS" : paneDisplayTitle/u);
+  assert.match(views, /kind: wbs \? "wbs" : paneAgentKind/u);
+  assert.match(icons, /wbs: \{ strokes:/u);
+});
+
 test("words from the record go in as text, never as markup", async () => {
   const source = await readFile(new URL("../public/wbs/wbs-view.js", import.meta.url), "utf8");
   assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/u);
