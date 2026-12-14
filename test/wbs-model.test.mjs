@@ -114,7 +114,7 @@ test("a task reads as its title, progress, current step and what needs a look", 
   assert.equal(taskPullRequest({ pull_request: { number: 8, state: "OPEN", url: null } }).url, null);
   assert.equal(taskPullRequest({ pull_request: { number: 8, state: "OPEN", url: "javascript:alert(1)" } }).url, null);
   assert.equal(taskPullRequest({ pull_request: { number: 9, state: "CLOSED" } }).tone, "stop");
-  assert.equal(taskPullRequest({ pull_request: { number: 9, state: "DRAFT" } }).label, "", "an unknown state has no label");
+  assert.deepEqual([taskPullRequest({ pull_request: { number: 9, state: "DRAFT" } }).label, taskPullRequest({ pull_request: { number: 9, state: "DRAFT" } }).tone], ["", "unknown"], "an unknown state has no label and its own tone");
   for (const none of [{}, { pull_request: null }, { pull_request: "7" }, { pull_request: { number: "7" } }, { pull_request: { number: 0 } }, null]) {
     assert.equal(taskPullRequest(none), null);
   }

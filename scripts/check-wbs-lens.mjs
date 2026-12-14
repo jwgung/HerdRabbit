@@ -129,13 +129,16 @@ try {
       assert.ok(widths.length >= 1 && Math.max(...widths) > 20, `run bars: ${widths}`);
       // the issue's number and the pull request's, small beside the name: links, since the name is a separate button
       const task2Refs = pane.locator('.wbs-gantt-row.is-task:has([data-key="demo-repo/task-2"]) .wbs-refs');
-      assert.equal((await task2Refs.locator(".wbs-ref").allInnerTexts()).join(" "), "#2 PR #102 Open");
+      assert.equal((await task2Refs.locator(".wbs-ref").allInnerTexts()).join(" "), "#2 PR #102");
       assert.equal(await task2Refs.locator("a.is-issue").getAttribute("href"), "https://example.com/issues/2");
       assert.equal(await task2Refs.locator("a.is-pr").getAttribute("href"), "https://example.com/pull/102");
       assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr").count(), 4, "a Task with no pull request shows none");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-done").innerText(), "PR #101 Merged");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-stop").innerText(), "PR #103 Closed");
+      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-done").innerText(), "PR #101");
+      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-stop").innerText(), "PR #103");
       assert.equal(await pane.locator(".wbs-gantt .wbs-plan-open a").count(), 0, "no link inside a button");
+      // the numbers give way before a Task's name does: every name keeps room for a few words
+      const nameWidths = await pane.locator(".wbs-gantt-row.is-task .wbs-plan-open").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
+      assert.ok(nameWidths.every((width) => width >= 100), `name widths ${nameWidths}`);
       await shot(page, "desktop-gantt");
       // the gantt's time: zoom in, move earlier, a key, back to automatic
       const width = pane.locator(".wbs-zoom-width");
@@ -225,7 +228,7 @@ try {
       // a card is one button: the numbers are text there, and the links are in the Task's own screen
       assert.equal(await pane.locator(".wbs-card .wbs-ref.is-pr").count(), 4);
       assert.equal(await pane.locator(".wbs-card a").count(), 0, "no link inside a button");
-      assert.equal((await pane.locator('.wbs-card[data-key="demo-repo/task-2"] .wbs-ref').allInnerTexts()).join(" "), "#2 PR #102 Open");
+      assert.equal((await pane.locator('.wbs-card[data-key="demo-repo/task-2"] .wbs-ref').allInnerTexts()).join(" "), "#2 PR #102");
       await shot(page, "phone-cards");
       await pane.locator('.wbs-card[data-key="demo-repo/task-6"]').click();
       await pane.locator(".wbs-step-row").first().waitFor({ state: "visible" });

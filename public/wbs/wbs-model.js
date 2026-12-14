@@ -76,11 +76,13 @@ export function taskIssueNumber(task) {
 }
 
 const PR_STATES = { OPEN: "Open", CLOSED: "Closed", MERGED: "Merged" };
+const PR_TONES = { OPEN: "run", CLOSED: "stop", MERGED: "done" };
 
 // The Task's pull request (plan-status's `pull_request`: { number, state, url },
 // or null; output from before it existed has none): its number, the state's
 // label and tone ("done" merged, "run" open, "stop" closed), and its link when
-// that is a web address.
+// that is a web address. A state other than those three has no label and the
+// tone "unknown" (drawn muted, as a bare "PR #N").
 export function taskPullRequest(task) {
   const pr = task?.pull_request;
   if (!pr || typeof pr !== "object" || !Number.isInteger(pr.number) || pr.number <= 0) return null;
@@ -90,7 +92,7 @@ export function taskPullRequest(task) {
     const parsed = new URL(text(pr.url));
     if (parsed.protocol === "https:" || parsed.protocol === "http:") url = parsed.href;
   } catch { /* no link */ }
-  return { number: pr.number, state, label: PR_STATES[state] ?? "", tone: state === "MERGED" ? "done" : state === "CLOSED" ? "stop" : "run", url };
+  return { number: pr.number, state, label: PR_STATES[state] ?? "", tone: PR_TONES[state] ?? "unknown", url };
 }
 
 export function taskSteps(task) {

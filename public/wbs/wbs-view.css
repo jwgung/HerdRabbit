@@ -742,8 +742,8 @@ button.wbs-gantt-label:hover {
 /* "#12" and "PR #34 Merged" beside a Task's name: small, never squeezing the name out */
 /* In a tight row the numbers are cut short with the name (which keeps a few letters). */
 .wbs-refs {
-  flex: 0 1 auto;
-  min-width: 3em;
+  flex: 0 20 auto;
+  min-width: 0;
   display: inline-block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -752,8 +752,21 @@ button.wbs-gantt-label:hover {
   white-space: nowrap;
 }
 
+/* In a gantt row the numbers give way first, before the Task's name. */
 .wbs-gantt-label .wbs-refs {
+  flex: 0 20 auto;
+  min-width: 0;
+}
+
+/* The state of a pull request in the Story plan's rows stays on one line. */
+.wbs-plan-item-top .ui-badge,
+.wbs-plan-item-top .wbs-count {
   flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.wbs-plan-item-top .wbs-name {
+  flex: 0 1 auto;
 }
 
 .wbs-ref + .wbs-ref {

@@ -280,7 +280,7 @@ test("a phone opens a story's plan from its heading, and a task's steps show its
   assert.equal(all(root, "wbs-step-row").length, 8);
 });
 
-test("a Task shows its issue number and pull request: links beside a name, text inside a button, nothing when it has none", () => {
+test("a Task shows its issue number and pull request: links beside a name, text inside a button, the state in full only on its own screens, nothing when it has none", () => {
   const document = fakeDocument();
   const withIssue = LIST.find((task) => task.key === "demo-repo/task-2"); // issue 2, pull request 102 open
   const merged = LIST.find((task) => task.key === "demo-repo/task-1"); // no issue, pull request 101 merged
@@ -294,8 +294,8 @@ test("a Task shows its issue number and pull request: links beside a name, text 
   for (const root of [renderGantt(document, tasks, { now: NOW }), renderTable(document, tasks)]) {
     const [issue, pr] = refs(root, "demo-repo/task-2")[0].children;
     assert.deepEqual([issue.tagName, issue.textContent, issue.getAttribute("href")], ["A", "#2", "https://example.com/issues/2"]);
-    assert.deepEqual([pr.tagName, pr.textContent, pr.getAttribute("href"), pr.className], ["A", "PR #102 Open", "https://example.com/pull/102", "wbs-ref is-pr tone-run"]);
-    assert.deepEqual(refs(root, "demo-repo/task-1")[0].children.map((node) => node.textContent), ["PR #101 Merged"]);
+    assert.deepEqual([pr.tagName, pr.textContent, pr.getAttribute("href"), pr.className], ["A", "PR #102", "https://example.com/pull/102", "wbs-ref is-pr tone-run"]);
+    assert.deepEqual(refs(root, "demo-repo/task-1")[0].children.map((node) => node.textContent), ["PR #101"]);
     assert.equal(refs(root, "demo-repo/task-4")[0]?.children.map((node) => node.textContent).join() ?? "#4", "#4", "an issue, no pull request");
     assert.equal(refs(root, "demo-repo/task-5")[0]?.children.map((node) => node.textContent).join(), "#5", "older output still draws");
   }
@@ -303,9 +303,15 @@ test("a Task shows its issue number and pull request: links beside a name, text 
   // a card is one button: text, no links in it
   const cards = renderCards(document, tasks);
   const card = all(cards, "wbs-card").find((button) => button.dataset.key === "demo-repo/task-2");
-  assert.equal(all(card, "wbs-refs")[0].textContent, "#2PR #102 Open");
+  assert.equal(all(card, "wbs-refs")[0].textContent, "#2PR #102");
   assert.equal(card.querySelectorAll("a").length, 0);
   assert.equal(all(cards, "wbs-card").find((button) => button.dataset.key === "demo-repo/task-1").querySelectorAll("a").length, 0);
+
+  // a row says the state by colour (and its title); a bare number for a state it does not know
+  assert.equal(refs(renderTable(document, tasks), "demo-repo/task-1")[0].children[0].getAttribute("title"), "Pull request #101, merged");
+  const draft = { ...withIssue, key: "k-draft", pull_request: { number: 5, state: "DRAFT", url: null } };
+  const [, draftRef] = refs(renderTable(document, [draft]), "k-draft")[0].children;
+  assert.deepEqual([draftRef.tagName, draftRef.textContent, draftRef.className], ["SPAN", "PR #5", "wbs-ref is-pr tone-unknown"]);
 
   // the Task's own screens: the links
   for (const render of [renderTaskSteps, renderTaskPlan]) {
