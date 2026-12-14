@@ -1,0 +1,277 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  createWbsView, renderCards, renderGantt, renderStepDetail, renderTable, renderTaskSteps,
+} from "../public/wbs/wbs-view.js";
+
+const LIST = JSON.parse(await readFile(new URL("./fixtures/wbs-list.json", import.meta.url), "utf8"));
+const NOW = Date.parse("2026-12-14T06:10:30.000Z");
+
+// A small DOM, as far as the WBS view touches it.
+class FakeElement extends EventTarget {
+  constructor(tag, document) {
+    super();
+    this.tagName = tag.toUpperCase();
+    this.ownerDocument = document;
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.className = "";
+    this.hidden = false;
+    this.scrollTop = 0;
+    this.ownText = "";
+    this.style = { props: new Map(), setProperty(name, value) { this.props.set(name, value); } };
+  }
+  get dataset() {
+    const data = {};
+    for (const [name, value] of this.attributes) {
+      if (name.startsWith("data-")) data[name.slice(5).replace(/-([a-z])/gu, (_, c) => c.toUpperCase())] = value;
+    }
+    return data;
+  }
+  get classList() { return { contains: (name) => this.className.split(/\s+/u).includes(name) }; }
+  set textContent(value) { this.children = []; this.ownText = String(value); }
+  get textContent() { return this.ownText + this.children.map((child) => child.textContent).join(""); }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  append(...nodes) { for (const node of nodes) { node.parentNode?.removeChild(node); node.parentNode = this; this.children.push(node); } }
+  removeChild(node) { this.children = this.children.filter((child) => child !== node); node.parentNode = null; }
+  replaceChildren(...nodes) { for (const child of this.children) child.parentNode = null; this.children = []; this.append(...nodes); }
+  remove() { this.parentNode?.removeChild(this); }
+  contains(node) { for (let at = node; at; at = at.parentNode) if (at === this) return true; return false; }
+  closest(selector) { for (let at = this; at; at = at.parentNode) if (at.matches(selector)) return at; return null; }
+  matches(selector) {
+    if (selector.startsWith(".")) return this.classList.contains(selector.slice(1));
+    const attribute = selector.match(/^\[([\w-]+)\]$/u);
+    if (attribute) return this.attributes.has(attribute[1]);
+    return this.tagName === selector.toUpperCase();
+  }
+  querySelectorAll(selector) {
+    const found = [];
+    const walk = (node) => { for (const child of node.children) { if (child.matches(selector)) found.push(child); walk(child); } };
+    walk(this);
+    return found;
+  }
+  focus() { this.ownerDocument.activeElement = this; }
+  click() { this.dispatchEvent(Object.assign(new Event("click", { bubbles: true }), {})); }
+}
+
+function fakeDocument() {
+  const document = { activeElement: null, visibilityState: "visible" };
+  document.createElement = (tag) => new FakeElement(tag, document);
+  return document;
+}
+
+// Clicks bubble to the view's root, which listens there.
+function press(root, node) {
+  const event = new Event("click");
+  Object.defineProperty(event, "target", { value: node });
+  root.dispatchEvent(event);
+}
+
+const all = (node, className) => node.querySelectorAll(`.${className}`);
+const texts = (node, className) => all(node, className).map((item) => item.textContent);
+
+test("the gantt has an axis, a now line, Story, Task and Step rows, and bars only for recorded time", () => {
+  const document = fakeDocument();
+  const gantt = renderGantt(document, LIST, { now: NOW, open: new Set(["demo-repo/task-6"]) });
+  assert.ok(all(gantt, "wbs-tick").length >= 2);
+  assert.equal(all(gantt, "wbs-now").length, 1);
+  assert.deepEqual(texts(gantt, "wbs-story"), ["No story", "Story A: 데이터 API 전환", "Story B: 수집 성능 측정"]);
+  assert.equal(all(gantt, "is-task").length, LIST.length);
+  // only the open task shows its steps
+  const steps = all(gantt, "is-step");
+  assert.equal(steps.length, LIST[5].steps.length);
+  // done green, in progress yellow, the two steps not started have no bar
+  const bars = steps.map((row) => all(row, "wbs-bar").map((bar) => bar.className));
+  assert.deepEqual(bars.slice(0, 5), Array(5).fill(["wbs-bar is-done"]));
+  assert.deepEqual(bars[5], ["wbs-bar is-run"]);
+  assert.deepEqual(bars.slice(6), [[], []]);
+  // bars sit inside the range
+  for (const bar of all(gantt, "wbs-bar")) {
+    const left = parseFloat(bar.style.props.get("--wbs-left"));
+    const width = parseFloat(bar.style.props.get("--wbs-width"));
+    assert.ok(left >= 0 && left + width <= 100.001, `${left} + ${width}`);
+  }
+  // the task's toggle says whether it is open
+  const toggles = all(gantt, "wbs-task-toggle");
+  assert.deepEqual(toggles.map((button) => button.getAttribute("aria-expanded")).filter((value) => value === "true"), ["true"]);
+});
+
+test("a blocked step's bar turns red where it stopped, and its flags show", () => {
+  const document = fakeDocument();
+  const task = { key: "k", lifecycle: "진행", story: null, task: { title: "T" }, progress: { done: 0, total: 1 },
+    attention: [{ step: "s1", flag: "needs-decision" }],
+    steps: [{ id: "s1", title: "Decide", state: "BLOCKED", started_at: "2026-12-14T05:00:00.000Z", blocker: { type: "decision", reason: "A or B", since: "2026-12-14T06:00:00.000Z" }, flags: ["needs-decision"] }] };
+  const gantt = renderGantt(document, [task], { now: NOW, open: new Set(["k"]) });
+  assert.deepEqual(all(gantt, "wbs-bar").map((bar) => bar.className), ["wbs-bar is-span", "wbs-bar is-run", "wbs-bar is-stop"]);
+  assert.deepEqual(all(gantt, "ui-badge").map((badge) => [badge.className, badge.textContent]), [
+    // the task's row says what, the step's row where
+    ["ui-badge is-danger", "Needs decision"], ["ui-badge is-danger", "Needs decision"],
+  ]);
+});
+
+test("the table has a row per task with a stage per step, the current step, n/m and attention", () => {
+  const document = fakeDocument();
+  const table = renderTable(document, LIST);
+  const rows = table.querySelectorAll("tr").filter((row) => row.parentNode.tagName === "TBODY" && !row.classList.contains("is-story"));
+  assert.equal(rows.length, LIST.length);
+  const row = rows.find((item) => item.textContent.includes("Task 6:"));
+  assert.equal(all(row, "wbs-stage").length, 8);
+  assert.deepEqual(all(row, "wbs-stage").map((stage) => stage.className.replace("wbs-stage ", "")), [
+    "is-done", "is-done", "is-done", "is-done", "is-done", "is-run", "is-pending", "is-pending",
+  ]);
+  assert.ok(texts(row, "wbs-count").includes("5/8"));
+  assert.equal(all(row, "wbs-current")[0].textContent, `▶${LIST[5].steps[5].title}`);
+  assert.deepEqual(texts(row, "ui-badge"), LIST[5].attention.map((item) => `${item.step}: ${{ stalled: "Stalled", long: "Long-running" }[item.flag]}`));
+  const finished = rows.find((item) => item.textContent.includes("Task 1:"));
+  assert.match(finished.textContent, /Finished/u);
+  assert.match(finished.textContent, /All steps done/u);
+});
+
+test("a phone shows task cards, then a task's steps, then one step's record", () => {
+  const document = fakeDocument();
+  const cards = renderCards(document, LIST);
+  const buttons = all(cards, "wbs-card");
+  assert.equal(buttons.length, LIST.length);
+  const card = buttons.find((button) => button.dataset.key === "demo-repo/task-6");
+  assert.equal(card.tagName, "BUTTON");
+  assert.match(card.textContent, /5\/8/u);
+  assert.equal(all(card, "wbs-stage").length, 8);
+  assert.match(all(card, "wbs-card-current")[0].textContent, new RegExp(LIST[5].steps[5].title, "u"));
+  assert.deepEqual(texts(card, "ui-badge"), LIST[5].attention.map((item) => `${item.step}: ${{ stalled: "Stalled", long: "Long-running" }[item.flag]}`));
+
+  const steps = renderTaskSteps(document, LIST[5]);
+  assert.equal(all(steps, "wbs-back").length, 1);
+  const rows = all(steps, "wbs-step-row");
+  assert.equal(rows.length, 8);
+  assert.deepEqual(rows.map((row) => all(row, "wbs-mark")[0].textContent), ["✓", "✓", "✓", "✓", "✓", "▶", "○", "○"]);
+  assert.equal(all(rows[0], "wbs-count")[0].textContent, "40m");
+  assert.equal(all(rows[5], "wbs-mark")[0].getAttribute("aria-label"), "In progress");
+  assert.equal(all(steps, "wbs-link")[0].getAttribute("href"), "https://example.com/issues/6");
+
+  const step = { ...LIST[5].steps[5], detail: "Do the thing", verify: "Tests pass", blocker: { type: "external", reason: "Waiting on <API>", since: "2026-12-14T06:00:00.000Z" }, note: "a note", attempts: 2 };
+  const detail = renderStepDetail(document, LIST[5], step, { now: NOW });
+  const sections = all(detail, "wbs-section").map((section) => section.textContent);
+  assert.equal(sections[0], "Blocked becauseWaiting on something outside: Waiting on <API>");
+  assert.equal(sections[1], "DetailsDo the thing");
+  assert.equal(sections[2], "Done whenTests pass");
+  assert.match(sections[3], /^Record/u);
+  assert.match(sections[3], /Notea note/u);
+  assert.match(sections[3], /Attempts2/u);
+  const empty = renderStepDetail(document, LIST[5], LIST[5].steps[7], { now: NOW });
+  assert.match(empty.textContent, /No details recorded\./u);
+  assert.match(empty.textContent, /No check recorded\./u);
+});
+
+test("the WBS files are served and cached with the app, and the Chat button can say WBS", async () => {
+  const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
+  const [server, worker, page] = await Promise.all([read("../src/http-server.mjs"), read("../public/sw.js"), read("../public/index.html")]);
+  for (const path of ["/wbs/wbs-model.js", "/wbs/wbs-view.js", "/wbs/wbs-view.css"]) {
+    assert.ok(server.includes(`["${path}", { path: \`\${PUBLIC_DIR}${path}\``), `${path} is served`);
+    assert.match(worker, new RegExp(`"${path.replace(/[.]/gu, "\\.")}\\?v=`, "u"), `${path} is in the app shell`);
+  }
+  assert.match(page, /<link rel="stylesheet" href="\/wbs\/wbs-view\.css\?v=[^"]+" \/>/u);
+  assert.match(page, /<button id="lens-chat"[\s\S]*?<svg class="lens-icon lens-icon-wbs"[\s\S]*?<span class="lens-label">Chat<\/span>/u);
+});
+
+test("words from the record go in as text, never as markup", async () => {
+  const source = await readFile(new URL("../public/wbs/wbs-view.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/u);
+  const document = fakeDocument();
+  const cards = renderCards(document, LIST);
+  assert.ok(texts(cards, "wbs-name").includes("Task 6: 라우트 구현 <b>6</b>"));
+});
+
+function viewFor({ compact = false, answer = () => ({ tasks: LIST }) } = {}) {
+  const document = fakeDocument();
+  const ticks = [];
+  const availability = [];
+  const asked = [];
+  const view = createWbsView({
+    paneId: "w1:p1", document, compact: () => compact, now: () => NOW,
+    fetchJson: async (path) => { asked.push(path); return answer(); },
+    onAvailability: (value) => availability.push(value),
+    timers: { setInterval: (fn, ms) => { ticks.push({ fn, ms }); return ticks.length; }, clearInterval: (id) => { ticks[id - 1].cleared = true; } },
+  });
+  return { document, view, ticks, availability, asked };
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("the view polls only while shown, and says whether the pane has a WBS", async () => {
+  const { view, ticks, availability, asked } = viewFor();
+  await view.refresh();
+  assert.deepEqual(asked, ["/api/panes/w1%3Ap1/wbs"]);
+  assert.deepEqual(availability, [{ available: true }]);
+  assert.equal(ticks.length, 0, "a hidden view does not poll");
+  view.show();
+  await settle();
+  assert.equal(ticks.length, 1);
+  assert.equal(ticks[0].ms, 5_000);
+  ticks[0].fn();
+  await settle();
+  assert.equal(asked.length, 3);
+  view.hide();
+  assert.equal(ticks[0].cleared, true);
+
+  const gone = viewFor({ answer: () => { throw Object.assign(new Error("no"), { code: "wbs_unavailable", details: { reason: "not_wbs" } }); } });
+  await gone.view.refresh();
+  assert.deepEqual(gone.availability, [{ available: false, reason: "not_wbs" }]);
+});
+
+test("a wide view switches between gantt and table, and a step opens beside it", async () => {
+  const { view } = viewFor();
+  view.show();
+  await settle();
+  const root = view.root;
+  assert.equal(root.dataset.layout, "wide");
+  assert.equal(all(root, "wbs-gantt").length, 1);
+  const table = all(root, "settings-choice").find((button) => button.dataset.mode === "table");
+  press(root, table);
+  assert.equal(all(root, "wbs-gantt").length, 0);
+  assert.equal(all(root, "wbs-table").length, 1);
+  assert.equal(table.getAttribute("aria-pressed"), "true");
+  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "gantt"));
+  const step = all(root, "wbs-step-open")[0];
+  press(root, step);
+  const side = all(root, "wbs-side")[0];
+  assert.equal(side.hidden, false);
+  assert.equal(all(side, "wbs-step-title").length, 1);
+  press(root, all(root, "wbs-close")[0]);
+  assert.equal(all(root, "wbs-side")[0].hidden, true);
+  // a finished task opens on a press
+  const toggle = all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-1");
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  press(root, toggle);
+  assert.equal(all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-1").getAttribute("aria-expanded"), "true");
+});
+
+test("a phone goes from cards to a task's steps to a step, and back", async () => {
+  const { view } = viewFor({ compact: true });
+  view.show();
+  await settle();
+  const root = view.root;
+  assert.equal(root.dataset.layout, "compact");
+  assert.equal(all(root, "wbs-modes")[0].hidden, true, "no gantt on a phone");
+  press(root, all(root, "wbs-card").find((card) => card.dataset.key === "demo-repo/task-6"));
+  assert.equal(all(root, "wbs-step-row").length, 8);
+  press(root, all(root, "wbs-step-row")[5]);
+  assert.equal(all(root, "wbs-step").length, 1);
+  press(root, all(root, "wbs-back")[0]);
+  assert.equal(all(root, "wbs-step-row").length, 8);
+  press(root, all(root, "wbs-back")[0]);
+  assert.equal(all(root, "wbs-card").length, LIST.length);
+});
+
+test("a failed poll keeps what was shown and says so", async () => {
+  let fail = false;
+  const { view } = viewFor({ answer: () => { if (fail) throw new Error("offline"); return { tasks: LIST }; } });
+  view.show();
+  await settle();
+  fail = true;
+  await view.refresh();
+  assert.equal(all(view.root, "wbs-gantt").length, 1);
+  assert.equal(all(view.root, "wbs-status")[0].textContent, "Couldn't update the WBS. Trying again shortly.");
+});
