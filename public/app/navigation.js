@@ -24,6 +24,7 @@ export function createNavigation(deps) {
     showServerDetails, showAiAccounts, openConnectPc, openNewProject, herdrSessionForServer, sidebarActionMenu, renameForm, serverRenameForm, attachGroupCollapse,
     workspaceHeading, paneButton, closeSession, canLayOut, splitSessionName, splitPaneRow,
     splitDisclosureButton, splitSessionButton, evenOutLayout, separateSplitSession,
+    splitViewTileIds, addToSplitView, removeFromSplitView,
   } = deps;
 
   function serverActionMenu(server) {
@@ -327,6 +328,20 @@ export function createNavigation(deps) {
             tabLabel ||
             displayRecordLabel(agentForPane(idOf(tabPanes[0], "pane_id", "id")), "Tab");
         }
+        const firstPaneId = !split ? idOf(tabPanes[0], "pane_id", "id") : null;
+        const activeSplitTileIds = splitViewTileIds?.() ?? [];
+        const inSelectedViewSplit = Boolean(
+          firstPaneId &&
+          state.selectedPaneId &&
+          activeSplitTileIds.includes(state.selectedPaneId) &&
+          activeSplitTileIds.includes(firstPaneId),
+        );
+        const canAddToViewSplit = Boolean(
+          firstPaneId &&
+          state.selectedPaneId &&
+          firstPaneId !== state.selectedPaneId &&
+          !inSelectedViewSplit,
+        );
         const sessionMenu = sidebarActionMenu({
           id: `tab-${tabId}`,
           label: `More actions for ${sessionLabel}`,
@@ -341,6 +356,18 @@ export function createNavigation(deps) {
                 renderNavigation();
               },
             },
+            ...(canAddToViewSplit ? [{
+              key: "add-to-split-view",
+              label: "Add to split view",
+              paths: ["M4 5h16v14H4z", "M12 5v14"],
+              onSelect: () => addToSplitView?.(tabId),
+            }] : []),
+            ...(inSelectedViewSplit ? [{
+              key: "remove-from-split-view",
+              label: "Remove from split view",
+              paths: ["M6 6l12 12M18 6 6 18"],
+              onSelect: () => removeFromSplitView?.(firstPaneId),
+            }] : []),
             // Gives the panes equal shares of the session, and undoes the
             // split: each pane but the first becomes a session of its own.
             // This machine's only, as the grid's actions are.

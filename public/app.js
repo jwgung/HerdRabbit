@@ -888,6 +888,16 @@ const {
   splitSessionButton: (...args) => splitSessionButton(...args),
   evenOutLayout: (...args) => evenOutLayout(...args),
   separateSplitSession: (...args) => separateSplitSession(...args),
+  splitViewTileIds: () => (viewSplit.shown ? viewTiles(viewSplit.tree) : []),
+  addToSplitView: (tabId) => {
+    if (!state.selectedPaneId) return;
+    addViewTile({ tabId, targetPaneId: state.selectedPaneId, side: "right" });
+    closeMobileSidebar();
+  },
+  removeFromSplitView: (paneId) => {
+    removeViewTile(paneId);
+    closeMobileSidebar();
+  },
   // The phone sidebar shut is not drawn: it is drawn as it opens.
   sidebarShown: () => desktopMedia.matches || state.mobileSidebarOpen,
   get navigationRedrawHeld() { return navigationRedrawHeld; },
@@ -1042,6 +1052,7 @@ const {
   SEPARATE_ICON, EVEN_ICON,
   paneTabId, canLayOut, paneGrid, viewGrid, shownGrid, pruneViewSplit,
   renameViewSplits, viewSplitMark, openViewSplitOf, showViewSplitOf,
+  addViewTile, removeViewTile,
   dropOnPane, paneDropTargets, renderPaneViews, selectPane,
   splitSessionName, splitSessionButton, splitDisclosureButton, splitPaneRow,
   evenOutLayout, separateSplitSession,

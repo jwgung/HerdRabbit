@@ -494,7 +494,10 @@ export function createPaneViews(deps) {
     setViewSplit(next, true);
     if (state.selectedPaneId === paneId || !viewTiles(next).includes(state.selectedPaneId)) {
       selectPane(viewSplit.focus, { view: "tiles" });
-    } else renderPaneViews();
+    } else {
+      renderNavigation();
+      renderPaneViews();
+    }
   }
 
   // Ends the view split; `paneId` (else the selected pane) shows alone.
@@ -1344,6 +1347,7 @@ export function createPaneViews(deps) {
     SEPARATE_ICON, EVEN_ICON,
     paneTabId, canLayOut, paneLayout, paneGrid, viewGrid, shownGrid, pruneViewSplit,
     renameViewSplits, viewSplitMark, openViewSplitOf, showViewSplitOf,
+    addViewTile, removeViewTile,
     dropOnPane, paneDropTargets, renderPaneViews, selectPane,
     splitSessionName, splitSessionButton, splitDisclosureButton, splitPaneRow,
     evenOutLayout, separateSplitSession,
