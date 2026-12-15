@@ -4,8 +4,8 @@ import {
   flattenTree,
   formatTransferSize,
   parentDirectory,
-} from "../ui-model.js?v=1.4.75";
-import { createElement, createIcon } from "./dom.js?v=1.4.75";
+} from "../ui-model.js?v=1.4.76";
+import { createElement, createIcon } from "./dom.js?v=1.4.76";
 
 // The Files tab's tree: one machine's folders as rows that open in place, the
 // path field under them with its completion, and ↑. The sidebar's Files tab
