@@ -146,19 +146,21 @@ test("the table opens a task's steps under it, and a step's record beside it", a
   assert.ok(all(steps[5], "ui-badge").length >= 1, "the step's flags");
   assert.equal(all(open, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6").getAttribute("aria-expanded"), "true");
 
-  // in the view: tasks in progress open as in the gantt, a press folds, a step opens the side panel
+  // in the view: every task starts folded, a press opens it, a press again folds, a step opens the side panel
   const { view } = viewFor();
   view.show();
   await settle();
   const root = view.root;
   press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "table"));
   assert.equal(all(root, "wbs-table").length, 1);
-  const shown = all(root, "is-step").length;
-  assert.equal(shown, LIST.filter((task) => task.lifecycle === "진행").reduce((sum, task) => sum + task.steps.length, 0));
+  assert.equal(all(root, "is-step").length, 0, "no Task is open at first");
   const task6 = () => all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6");
   press(root, task6());
+  assert.equal(task6().getAttribute("aria-expanded"), "true");
+  assert.equal(all(root, "is-step").length, 8);
+  press(root, task6());
   assert.equal(task6().getAttribute("aria-expanded"), "false");
-  assert.equal(all(root, "is-step").length, shown - 8);
+  assert.equal(all(root, "is-step").length, 0);
   press(root, task6());
   press(root, all(root, "wbs-step-open").find((button) => button.dataset.key === "demo-repo/task-6" && button.dataset.step === LIST[5].steps[5].id));
   const side = all(root, "wbs-side")[0];
@@ -216,10 +218,16 @@ test("on a desktop a story or a task name opens its plan beside the gantt, and t
   const toggle6 = () => all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6");
   const plan6 = all(root, "wbs-plan-open").find((button) => button.dataset.key === "demo-repo/task-6");
   assert.notEqual(toggle6(), plan6);
+  assert.equal(toggle6().getAttribute("aria-expanded"), "false", "a Task in progress is folded at first too");
+  assert.equal(LIST[5].lifecycle, "진행");
   press(root, plan6);
   assert.equal(side().hidden, false);
   assert.equal(side().getAttribute("aria-label"), "Task plan");
-  assert.equal(toggle6().getAttribute("aria-expanded"), "true", "opening the plan leaves the steps as they were");
+  assert.equal(toggle6().getAttribute("aria-expanded"), "false", "opening the plan leaves the steps as they were");
+  press(root, toggle6());
+  assert.equal(toggle6().getAttribute("aria-expanded"), "true", "the arrow opens a Task in progress");
+  press(root, toggle6());
+  assert.equal(toggle6().getAttribute("aria-expanded"), "false");
   assert.equal(all(side(), "wbs-plan-step").length, 8);
 
   press(root, all(root, "wbs-story-open").find((button) => button.dataset.story === LIST[5].story));
@@ -460,6 +468,8 @@ test("a wide view switches between gantt and table, and a step opens beside it",
   assert.equal(all(root, "wbs-table").length, 1);
   assert.equal(table.getAttribute("aria-pressed"), "true");
   press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "gantt"));
+  assert.equal(all(root, "wbs-step-open").length, 0, "every Task starts folded");
+  press(root, all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6"));
   const step = all(root, "wbs-step-open")[0];
   press(root, step);
   const side = all(root, "wbs-side")[0];
