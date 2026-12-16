@@ -1,9 +1,9 @@
-import { combinedTerminalKey, keyboardTerminalKey } from "../key-combinations.js?v=1.4.78";
-import { inputKeyAction, insertNewlineAtSelection, nextInputHistory, paneKeepsInputHistory, shouldBrowseInputHistory } from "../ui-model.js?v=1.4.78";
-import { chatAgent } from "../lens-preference.js?v=1.4.78";
-import { composerEscapeStops, sendButtonMode as sendButtonModeFor, showsStop, stopFollowUp, stopPresses } from "../chat/chat-activity.js?v=1.4.78";
-import { keyBarItemKey, keyBarItemLabel } from "../key-bar-preference.js?v=1.4.78";
-import { numberedChoice } from "../chat/prompt-card.js?v=1.4.78";
+import { combinedTerminalKey, keyboardTerminalKey } from "../key-combinations.js?v=1.4.79";
+import { inputKeyAction, insertNewlineAtSelection, nextInputHistory, paneKeepsInputHistory, shouldBrowseInputHistory } from "../ui-model.js?v=1.4.79";
+import { chatAgent } from "../lens-preference.js?v=1.4.79";
+import { composerEscapeStops, sendButtonMode as sendButtonModeFor, showsStop, stopFollowUp, stopPresses } from "../chat/chat-activity.js?v=1.4.79";
+import { keyBarItemKey, keyBarItemLabel } from "../key-bar-preference.js?v=1.4.79";
+import { numberedChoice } from "../chat/prompt-card.js?v=1.4.79";
 
 // The composer's sending side and the key bar: the form's submit, the
 // composer's keys (history, Enter, Esc to stop), Send doubling as Stop, the key
