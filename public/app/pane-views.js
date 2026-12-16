@@ -1,5 +1,5 @@
-import { createElement, createIcon, workspaceActionButton } from "./dom.js?v=1.4.79";
-import { idOf } from "./snapshot.js?v=1.4.79";
+import { createElement, createIcon, workspaceActionButton } from "./dom.js?v=1.4.80";
+import { idOf } from "./snapshot.js?v=1.4.80";
 import {
   agentStatus,
   agentStatusIcon,
@@ -14,16 +14,16 @@ import {
   paneServerId,
   paneRowLine,
   paneSubtitle,
-} from "../ui-model.js?v=1.4.79";
-import { createPaneGrid } from "../pane-grid.js?v=1.4.79";
-import { attachPaneSwipe, renderPaneTabs } from "./pane-tabs.js?v=1.4.79";
-import * as xterm from "../vendor/xterm.mjs?v=1.4.79";
-import { writePanePreference } from "../pane-preference.js?v=1.4.79";
-import { writeExpandedSplitTabIds } from "../workspace-preference.js?v=1.4.79";
-import { readGridFit, readGridFont, readTerminalRenderer, writeGridFont } from "../terminal-preference.js?v=1.4.79";
-import { laysOutPanes, followMovedPane } from "../sidebar-drag.js?v=1.4.79";
-import { createTilePicker } from "./tile-picker.js?v=1.4.79";
-import { lensAgent } from "../lens-preference.js?v=1.4.79";
+} from "../ui-model.js?v=1.4.80";
+import { createPaneGrid } from "../pane-grid.js?v=1.4.80";
+import { attachPaneSwipe, renderPaneTabs } from "./pane-tabs.js?v=1.4.80";
+import * as xterm from "../vendor/xterm.mjs?v=1.4.80";
+import { writePanePreference } from "../pane-preference.js?v=1.4.80";
+import { writeExpandedSplitTabIds } from "../workspace-preference.js?v=1.4.80";
+import { readGridFit, readGridFont, readTerminalRenderer, writeGridFont } from "../terminal-preference.js?v=1.4.80";
+import { laysOutPanes, followMovedPane } from "../sidebar-drag.js?v=1.4.80";
+import { createTilePicker } from "./tile-picker.js?v=1.4.80";
+import { lensAgent } from "../lens-preference.js?v=1.4.80";
 import {
   MAX_SPLITS,
   MAX_TILES,
@@ -53,7 +53,7 @@ import {
   tiles as viewTiles,
   writeOpenSplit,
   writeViewSplits,
-} from "../view-split.js?v=1.4.79";
+} from "../view-split.js?v=1.4.80";
 
 // Split tabs and this browser's view splits: the Herdr grid on a wide
 // screen, the pane tabs on a phone, the view split's tiles, a session dropped
