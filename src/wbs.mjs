@@ -9,7 +9,7 @@ import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import { InputValidationError } from "./herdr-client.mjs";
-import { paneForegroundProcesses } from "./pane-agent.mjs";
+import { FAILED_LOOK, paneForegroundLook, settleLook } from "./pane-agent.mjs";
 
 export const WBS_SCRIPT = "plan-status.mjs";
 // `node`, `nodejs`, `node22`, `node-22.1`: what the script can run under.
@@ -27,6 +27,13 @@ const HELP_REMOVE = /^[ \t]+remove \[/mu;
 // A Task's key: `<repository>/<worktree name>`, one slash, neither part
 // starting with "." (so never ".." either), and not an option ("-").
 const TASK_KEY = /^(?![-.])[^/\\\0\r\n]+\/(?![-.])[^/\\\0\r\n]+$/u;
+const MAX_KNOWN_PANES = 256;
+// A list read this recently is answered as it is; an older one is answered
+// at once while the list is read again behind it, until it is this old: then
+// a request waits for a new read, as the first one does.
+const LIST_FRESH_MS = 2_000;
+const LIST_MAX_AGE_MS = 60_000;
+const MAX_KNOWN_LISTS = 64;
 
 // The script a setup without a path of its own installs (~/.claude/scripts).
 export function defaultWbsScript(home = homedir()) {
@@ -94,9 +101,18 @@ function runFile(file, args, options) {
 export class WbsService {
   #reading = new Map();
   #removeSupport = new Map();
+  #targets = new Map();
+  #lists = new Map();
+  // Raised by remove(): a read that began before it must not store its list.
+  #generation = 0;
 
   constructor({ herdr, home = homedir(), nodePath = process.execPath, run = runFile,
-    timeoutMs = LIST_TIMEOUT_MS, maxBytes = MAX_LIST_BYTES, removeTimeoutMs = REMOVE_TIMEOUT_MS } = {}) {
+    timeoutMs = LIST_TIMEOUT_MS, maxBytes = MAX_LIST_BYTES, removeTimeoutMs = REMOVE_TIMEOUT_MS,
+    procRoot, now = () => Date.now(), freshMs = LIST_FRESH_MS, maxAgeMs = LIST_MAX_AGE_MS } = {}) {
+    this.now = now;
+    this.freshMs = freshMs;
+    this.maxAgeMs = maxAgeMs;
+    this.procRoot = procRoot;
     this.herdr = herdr;
     this.home = home;
     this.nodePath = nodePath;
@@ -106,14 +122,22 @@ export class WbsService {
     this.removeTimeoutMs = removeTimeoutMs;
   }
 
-  // The wbs the pane runs now ({ script, store }), or null.
+  // The wbs the pane runs now ({ script, store }), or null. A look that cannot
+  // tell (herdr's call failed, or it left out a process's argv) keeps the wbs
+  // the pane was last seen running, as the snapshot's mark does (settleLook).
   async target(paneId) {
-    const processes = await paneForegroundProcesses(this.herdr, paneId);
-    for (const processInfo of processes) {
-      const target = wbsTargetOf(processInfo, { home: this.home });
-      if (target) return target;
-    }
-    return null;
+    const look = await paneForegroundLook(this.herdr, paneId, { procRoot: this.procRoot })
+      .catch(() => FAILED_LOOK);
+    const settled = settleLook(this.#targets.get(paneId) ?? null, look, (processes) => {
+      for (const processInfo of processes) {
+        const target = wbsTargetOf(processInfo, { home: this.home });
+        if (target) return target;
+      }
+      return null;
+    });
+    if (this.#targets.size >= MAX_KNOWN_PANES && !this.#targets.has(paneId)) this.#targets.clear();
+    this.#targets.set(paneId, settled);
+    return settled.value;
   }
 
   async list(paneId) {
@@ -122,28 +146,53 @@ export class WbsService {
     const script = await this.#script(target.script);
     const args = [script, "list", "--json", ...(target.store ? ["--store", target.store] : [])];
     const key = JSON.stringify(args);
-    // Several pages polling one pane share one run.
+    // plan-status's list takes seconds: the last one read for this script and
+    // store is answered while a new one is read behind it, up to maxAgeMs old.
+    const known = this.#lists.get(key);
+    const age = known ? this.now() - known.at : Infinity;
+    let tasks;
+    if (age < this.maxAgeMs) {
+      if (age >= this.freshMs) this.#reread(key, args).catch(() => {});
+      tasks = Promise.resolve(known.tasks);
+    } else {
+      tasks = this.#reread(key, args);
+    }
+    const [list, canRemove] = await Promise.all([tasks, this.#supportsRemove(script)]);
+    return { tasks: list, canRemove };
+  }
+
+  // Reads the list again, the one run several pages (or a page and the read
+  // behind it) share, and keeps what it printed.
+  #reread(key, args) {
     let reading = this.#reading.get(key);
     if (!reading) {
-      reading = this.#read(args).finally(() => { if (this.#reading.get(key) === reading) this.#reading.delete(key); });
+      const generation = this.#generation;
+      reading = this.#read(args)
+        .then((tasks) => {
+          if (generation === this.#generation) {
+            if (this.#lists.size >= MAX_KNOWN_LISTS && !this.#lists.has(key)) this.#lists.clear();
+            this.#lists.set(key, { tasks, at: this.now() });
+          }
+          return tasks;
+        })
+        .finally(() => { if (this.#reading.get(key) === reading) this.#reading.delete(key); });
       this.#reading.set(key, reading);
     }
-    const [tasks, canRemove] = await Promise.all([reading, this.#supportsRemove(script)]);
-    return { tasks, canRemove };
+    return reading;
   }
 
   // Whether the script lists `remove` in its --help, asked once per script
   // (a yes is kept; a no is asked again after a while).
   async #supportsRemove(script) {
     const known = this.#removeSupport.get(script);
-    if (known && (known.supported || Date.now() - known.at < NO_REMOVE_RECHECK_MS)) return known.supported;
+    if (known && (known.supported || this.now() - known.at < NO_REMOVE_RECHECK_MS)) return known.supported;
     let supported = false;
     try {
       supported = HELP_REMOVE.test(String(await this.#exec([script, "--help"], this.timeoutMs)));
     } catch (error) {
       supported = HELP_REMOVE.test(String(error?.stdout ?? ""));
     }
-    this.#removeSupport.set(script, { supported, at: Date.now() });
+    this.#removeSupport.set(script, { supported, at: this.now() });
     return supported;
   }
 
@@ -176,6 +225,8 @@ export class WbsService {
     }
     // what a poll shares from before the deletion is stale now
     this.#reading.clear();
+    this.#lists.clear();
+    this.#generation++;
     return { removed, refused };
   }
 

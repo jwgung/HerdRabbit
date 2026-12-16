@@ -718,3 +718,21 @@ test("a poll that brings nothing new does not draw the rows again", async () => 
     assert.equal(all(view.root, "wbs-gantt-row")[1], row, `the same row stays (canRemove ${canRemove})`);
   }
 });
+
+test("a WBS on screen outlasts two not_wbs answers in a row, and the third says the pane has none", async () => {
+  const notWbs = () => { throw Object.assign(new Error("no"), { code: "wbs_unavailable", details: { reason: "not_wbs" } }); };
+  const answers = [() => ({ tasks: LIST }), notWbs, notWbs, () => ({ tasks: LIST }), notWbs, notWbs, notWbs];
+  let index = 0;
+  const { view, availability } = viewFor({ answer: () => answers[index++]() });
+  view.show();
+  await settle();
+  const cards = () => all(view.root, "wbs-gantt").length + all(view.root, "wbs-card").length;
+  for (let i = 1; i < answers.length; i++) await view.refresh();
+  assert.deepEqual(availability, [{ available: true }, { available: true }, { available: false, reason: "not_wbs" }]);
+  assert.ok(cards() > 0, "what was shown is not cleared by the view itself");
+
+  // before any list, a not_wbs says so at once
+  const first = viewFor({ answer: notWbs });
+  await first.view.refresh();
+  assert.deepEqual(first.availability, [{ available: false, reason: "not_wbs" }]);
+});
