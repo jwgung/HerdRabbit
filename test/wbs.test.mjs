@@ -123,8 +123,50 @@ test("a list larger than the limit is refused, and the run is shared by pages as
   assert.deepEqual(calls[0].args.slice(1), ["list", "--json"]);
   assert.equal(calls[0].options.shell, undefined);
   assert.ok(calls[0].options.timeout > 0 && calls[0].options.maxBuffer > 0);
+});
+
+test("a list read before is answered at once while it is read again behind, up to a minute old", async (context) => {
+  const { script } = await fakeScript(context, printing(LIST));
+  let clock = 0;
+  let printed = 0;
+  const reads = [];
+  const service = new WbsService({
+    herdr: herdrRunning(["node", script]), now: () => clock,
+    run: () => new Promise((resolve, reject) => { reads.push({ resolve: () => resolve(JSON.stringify([{ key: `v${++printed}` }])), reject }); }),
+  });
+  const keys = (answer) => answer.tasks.map((task) => task.key);
+  // the first request waits for the list
+  const first = service.list("w1:p1");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  reads[0].resolve();
+  assert.deepEqual(keys(await first), ["v1"]);
+  // a second later it is answered as it is, not read again
+  clock = 1_000;
+  assert.deepEqual(keys(await service.list("w1:p1")), ["v1"]);
+  assert.equal(reads.length, 1);
+  // older: answered at once, read again behind it, once for pages asking together
+  clock = 5_000;
+  assert.deepEqual(keys(await service.list("w1:p1")), ["v1"]);
+  assert.deepEqual(keys(await service.list("w1:p2")), ["v1"], "another pane on the same script and store");
+  assert.equal(reads.length, 2);
+  reads[1].resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(keys(await service.list("w1:p1")), ["v2"]);
+  // a read behind that fails keeps what was there
+  clock = 10_000;
   await service.list("w1:p1");
-  assert.equal(calls.length, 2, "a later poll runs it again");
+  reads[2].reject(new Error("timed out"));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(keys(await service.list("w1:p1")), ["v2"]);
+  // past a minute a request waits again
+  clock = 70_000;
+  const late = service.list("w1:p1");
+  let answered = false;
+  void late.then(() => { answered = true; });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(answered, false);
+  reads.at(-1).resolve();
+  assert.deepEqual(keys(await late), [`v${printed}`]);
 });
 
 test("GET /api/panes/:id/wbs answers the list, or a 404 with the reason", async (context) => {
@@ -165,4 +207,31 @@ test("the snapshot marks an agent-less pane running wbs, and only that pane", as
   await new AttachedClaudePanes({ configDir: "/nowhere" }).enrich(snapshot, herdr);
   assert.deepEqual(snapshot.panes.map((pane) => pane.wbs === true), [true, false, false, false]);
   assert.equal(snapshot.panes[0].agent, undefined, "a wbs pane is not named an agent");
+});
+
+test("a look without wbs's argv, or a failed one, keeps the pane's wbs for two looks, then not_wbs", async (context) => {
+  const { script } = await fakeScript(context, printing(LIST));
+  const answers = [
+    [{ pid: 9, name: "MainThread", argv: ["node", script] }],
+    [{ pid: 9, name: "MainThread", cwd: "/home/me" }],
+    new Error("herdr timed out"),
+    [{ pid: 9, name: "MainThread", cwd: "/home/me" }],
+    [{ pid: 9, name: "MainThread", argv: ["node", script] }],
+    [{ pid: 4, argv: ["bash"] }],
+  ];
+  let index = 0;
+  const herdr = { async paneProcessInfo() {
+    const next = answers[index++];
+    if (next instanceof Error) throw next;
+    return { process_info: { foreground_process_group_id: next[0].pid, foreground_processes: next } };
+  } };
+  const service = new WbsService({ herdr, procRoot: null });
+  const targets = [];
+  for (let i = 0; i < answers.length; i++) targets.push((await service.target("w1:p1"))?.script ?? null);
+  assert.deepEqual(targets, [script, script, script, null, script, null]);
+  // a child without argv beside wbs (the git its refresh runs) leaves it sure
+  const beside = new WbsService({ procRoot: null, herdr: { async paneProcessInfo() {
+    return { process_info: { foreground_process_group_id: 9, foreground_processes: [{ pid: 9, argv: ["node", script] }, { pid: 31, name: "git" }] } };
+  } } });
+  assert.equal((await beside.target("w1:p1"))?.script, script);
 });

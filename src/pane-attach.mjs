@@ -8,7 +8,7 @@
 import { basename, join } from "node:path";
 import { JOB_SHORT_ID, claudeProjectDir, readTail } from "./conversation/claude.mjs";
 import { defaultClaudeConfigDir, localTranscriptStore, readBackgroundJob } from "./conversation/stores.mjs";
-import { paneAgentName, paneForegroundProcesses } from "./pane-agent.mjs";
+import { FAILED_LOOK, paneAgentName, paneForegroundLook, settleLook } from "./pane-agent.mjs";
 import { wbsTargetOf } from "./wbs.mjs";
 import { runsHtop } from "./htop.mjs";
 
@@ -16,6 +16,9 @@ export const ATTACH_SOURCE = "herdrabbit:attach";
 // How long what a pane's process is stays believed before it is looked at
 // again (in the background: a snapshot never waits on the second look).
 const PROCESS_TTL_MS = 10_000;
+// How soon a look that could not tell (src/pane-agent.mjs settleLook) is
+// made again, rather than after the whole TTL.
+const UNSURE_RETRY_MS = 3_000;
 // How long the first look at a pane may hold a snapshot.
 const FIRST_LOOK_MS = 1_500;
 const MAX_CACHED_PANES = 512;
@@ -69,11 +72,23 @@ async function jobState(configDir, short, wentOn) {
   }
 }
 
+// What a pane's foreground processes say: the job an attach client attaches
+// to, whether one is wbs and whether one is htop.
+function judgeProcesses(processes) {
+  return {
+    short: processes.map(attachedJobShort).find(Boolean) ?? null,
+    wbs: processes.some((processInfo) => wbsTargetOf(processInfo) !== null),
+    htop: processes.some(runsHtop),
+  };
+}
+
 export class AttachedClaudePanes {
   #cache = new Map();
   #transcripts = new Map();
 
-  constructor({ configDir = defaultClaudeConfigDir(), now = () => Date.now() } = {}) {
+  // `procRoot`: where this machine's processes are read (tests give a folder).
+  constructor({ configDir = defaultClaudeConfigDir(), now = () => Date.now(), procRoot } = {}) {
+    this.procRoot = procRoot;
     this.configDir = configDir;
     this.store = localTranscriptStore({ configDir });
     this.now = now;
@@ -143,18 +158,24 @@ export class AttachedClaudePanes {
     return Promise.race([first, new Promise((resolve) => setTimeout(() => resolve(null), FIRST_LOOK_MS).unref?.())]);
   }
 
+  // A look herdr could not answer, or answered without a process's argv,
+  // keeps what the pane was last known to run (settleLook) and is made again
+  // soon; a pane whose program really ended has another process in front.
   #look(herdr, key, pane) {
-    const entry = this.#cache.get(key) ?? { at: 0, short: null, wbs: false, htop: false, pending: null };
-    entry.pending = paneForegroundProcesses(herdr, pane.pane_id)
-      .then((processes) => {
-        entry.short = processes.map(attachedJobShort).find(Boolean) ?? null;
-        entry.wbs = processes.some((processInfo) => wbsTargetOf(processInfo) !== null);
-        entry.htop = processes.some(runsHtop);
+    const entry = this.#cache.get(key) ?? { at: 0, short: null, wbs: false, htop: false, settled: null, pending: null };
+    let sure = true;
+    entry.pending = paneForegroundLook(herdr, pane.pane_id, { procRoot: this.procRoot })
+      .catch(() => FAILED_LOOK)
+      .then((look) => {
+        const settled = settleLook(entry.settled, look, judgeProcesses, { found: (value) => Boolean(value.short || value.wbs || value.htop) });
+        entry.settled = settled;
+        sure = settled.sure;
+        Object.assign(entry, settled.value);
         return { short: entry.short, wbs: entry.wbs, htop: entry.htop };
       })
       .catch(() => null)
       .finally(() => {
-        entry.at = this.now();
+        entry.at = sure ? this.now() : this.now() - PROCESS_TTL_MS + UNSURE_RETRY_MS;
         entry.pending = null;
       });
     this.#cache.set(key, entry);

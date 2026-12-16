@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { AttachedClaudePanes, attachedJobShort } from "../src/pane-attach.mjs";
+import { FAILED_LOOK, settleLook } from "../src/pane-agent.mjs";
 
 const SHORT = "c802cce8";
 const SESSION = "c802cce8-aba6-4132-b5b6-73e4462a3906";
@@ -147,4 +148,104 @@ test("the transcript is read again once it grows", async () => {
   await appendFile(join(dir, "projects", "-work-repo", `${SESSION}.jsonl`), `${JSON.stringify({ type: "assistant", timestamp: "2026-11-22T07:13:53.345Z", message: { role: "assistant", content: [] } })}\n`);
   assert.equal(await look(), "working");
   await rm(dir, { recursive: true });
+});
+
+
+// herdr now and then answers a running process without its argv (measured:
+// about 1 in 15 looks at a pane running wbs or htop).
+const blank = (pid, name) => ({ cwd: "/home/me", name, pid });
+function scriptedHerdr(answers) {
+  let index = 0;
+  return { async paneProcessInfo() { const next = answers[Math.min(index++, answers.length - 1)]; if (next instanceof Error) throw next; return next; } };
+}
+const info = (group, processes) => ({ process_info: { foreground_process_group_id: group, foreground_processes: processes } });
+const WBS_ARGV = ["node", "/home/me/.claude/scripts/plan-status.mjs"];
+
+async function marks(herdr, looks, options = {}) {
+  let clock = 0;
+  const enricher = new AttachedClaudePanes({ configDir: "/nowhere", now: () => clock, procRoot: options.procRoot ?? null });
+  const seen = [];
+  for (let i = 0; i < looks; i++) {
+    clock += 60_000;
+    const snapshot = { panes: [pane("w1:p1")] };
+    await enricher.enrich(snapshot, herdr);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    seen.push({ wbs: snapshot.panes[0].wbs === true, htop: snapshot.panes[0].htop === true });
+  }
+  return seen;
+}
+
+test("a look without the process's argv, or a failed one, keeps the pane's wbs and htop marks", async () => {
+  const wbs = scriptedHerdr([
+    info(9, [{ pid: 9, name: "MainThread", argv: WBS_ARGV }]),
+    info(9, [blank(9, "MainThread")]),
+    new Error("herdr timed out"),
+    info(9, [{ pid: 9, name: "MainThread", argv: WBS_ARGV }]),
+  ]);
+  assert.deepEqual((await marks(wbs, 5)).map((mark) => mark.wbs), [true, true, true, true, true]);
+  const htop = scriptedHerdr([info(5, [{ pid: 5, argv: ["htop"] }]), info(5, [blank(5, "htop")]), info(5, [{ pid: 5, argv: ["htop"] }])]);
+  // a child wbs runs (its git) gone before herdr reads its argv does not make wbs unsure
+  const child = scriptedHerdr([info(9, [{ pid: 9, argv: WBS_ARGV }, blank(31, "git")])]);
+  assert.deepEqual((await marks(child, 6)).map((mark) => mark.wbs), [true, true, true, true, true, true]);
+  assert.deepEqual((await marks(htop, 4)).map((mark) => mark.htop), [true, true, true, true]);
+});
+
+test("a pane whose wbs ended loses its mark, and so does one herdr keeps not telling", async () => {
+  // wbs quits: the shell is in front, with its argv
+  const quit = scriptedHerdr([info(9, [{ pid: 9, argv: WBS_ARGV }]), info(4, [{ pid: 4, argv: ["bash"] }])]);
+  // (each enrich answers the look before it: the next look runs behind it)
+  assert.deepEqual((await marks(quit, 3)).map((mark) => mark.wbs), [true, true, false]);
+  // wbs quits and the next program comes without argv: a new group is not wbs
+  const other = scriptedHerdr([info(9, [{ pid: 9, argv: WBS_ARGV }]), info(12, [blank(12, "vim")])]);
+  assert.deepEqual((await marks(other, 3)).map((mark) => mark.wbs), [true, true, false]);
+  // the same group without argv: kept twice, given up on the third look
+  const silent = scriptedHerdr([info(9, [{ pid: 9, argv: WBS_ARGV }]), info(9, [blank(9, "MainThread")])]);
+  assert.deepEqual((await marks(silent, 6)).map((mark) => mark.wbs), [true, true, true, true, false, false]);
+  // herdr's calls keep failing: the same
+  const failing = scriptedHerdr([info(9, [{ pid: 9, argv: WBS_ARGV }]), new Error("no herdr")]);
+  assert.deepEqual((await marks(failing, 6)).map((mark) => mark.wbs), [true, true, true, true, false, false]);
+});
+
+test("a process herdr gave without argv is read from this machine's /proc when it is the same process", async () => {
+  const proc = await mkdtemp(join(tmpdir(), "proc-"));
+  const fake = async (pid, { cmdline, comm, pgrp }) => {
+    await mkdir(join(proc, String(pid)));
+    await writeFile(join(proc, String(pid), "cmdline"), cmdline.join("\0") + "\0");
+    await writeFile(join(proc, String(pid), "comm"), comm + "\n");
+    await writeFile(join(proc, String(pid), "stat"), `${pid} (${comm}) S 1 ${pgrp} ${pgrp} 0 -1`);
+  };
+  await fake(9, { cmdline: WBS_ARGV, comm: "MainThread", pgrp: 9 });
+  await fake(5, { cmdline: ["htop"], comm: "htop", pgrp: 77 });
+  // never a mark from /proc alone: wbs's pid 9 answered blank from the first look
+  const herdr = { async paneProcessInfo(id) { return id === "w1:p1" ? info(9, [blank(9, "MainThread")]) : info(5, [blank(5, "htop")]); } };
+  const enricher = new AttachedClaudePanes({ configDir: "/nowhere", procRoot: proc });
+  const snapshot = { panes: [pane("w1:p1"), pane("w1:p2")] };
+  await enricher.enrich(snapshot, herdr);
+  assert.equal(snapshot.panes[0].wbs, true, "the same name and group: /proc's argv");
+  assert.equal(snapshot.panes[1].htop, undefined, "another group on that pid is not read as it");
+  // another name on the pid is not read either
+  const renamed = { async paneProcessInfo() { return info(9, [blank(9, "bash")]); } };
+  const other = { panes: [pane("w1:p3")] };
+  await new AttachedClaudePanes({ configDir: "/nowhere", procRoot: proc }).enrich(other, renamed);
+  assert.equal(other.panes[0].wbs, undefined);
+  await rm(proc, { recursive: true });
+});
+
+test("settleLook keeps the last answer over looks that cannot tell, and gives up on the third", () => {
+  const judge = (processes) => processes.some((item) => item.argv?.[0] === "htop");
+  const sure = (group, argv) => ({ processes: [{ pid: 1, argv }], group, complete: true });
+  const blind = (group) => ({ processes: [{ pid: 1 }], group, complete: false });
+  let state = settleLook(null, sure("g1", ["htop"]), judge);
+  assert.deepEqual(state, { value: true, group: "g1", unsure: 0, sure: true });
+  state = settleLook(state, blind("g1"), judge);
+  assert.deepEqual(state, { value: true, group: "g1", unsure: 1, sure: false });
+  state = settleLook(state, FAILED_LOOK, judge);
+  assert.deepEqual(state, { value: true, group: "g1", unsure: 2, sure: false });
+  state = settleLook(state, blind("g1"), judge);
+  assert.deepEqual(state, { value: false, group: "g1", unsure: 0, sure: true });
+  // another group, or nothing before: what it sees
+  assert.equal(settleLook({ value: true, group: "g1", unsure: 0 }, blind("g2"), judge).value, false);
+  assert.equal(settleLook(null, FAILED_LOOK, judge).value, false);
+  // a herdr that cannot tell at all (null) is a sure "nothing"
+  assert.deepEqual(settleLook({ value: true, group: "g1", unsure: 0 }, null, judge), { value: false, group: null, unsure: 0, sure: true });
 });
