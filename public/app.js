@@ -536,6 +536,17 @@ function focusComposer() {
   elements.terminalInput.focus({ preventScroll: true });
 }
 
+// A tap on a conversation hands the typing to the composer: on a desktop as
+// focusComposer does, and on a touch screen only once this page has seen a
+// physical keyboard type, so a screen with only its on-screen keyboard keeps
+// that keyboard down. A composer that is not on screen takes no focus.
+function focusComposerOnPress() {
+  if (desktopMedia.matches && !usesTouchInputEnvironment()) { focusComposer(); return; }
+  if (!physicalKeyboardSeen || !state.authenticated || elements.terminalInput.disabled ||
+      elements.terminalInput.getClientRects().length === 0) return;
+  elements.terminalInput.focus({ preventScroll: true });
+}
+
 function showApplication() {
   state.authenticated = true;
   document.body.classList.remove("auth-pending", "auth-required");
@@ -1088,6 +1099,7 @@ const {
   resetInputHistoryNavigation: (...args) => resetInputHistoryNavigation(...args),
   syncComposerDraft: (...args) => syncComposerDraft(...args),
   focusComposer: (...args) => focusComposer(...args),
+  focusComposerOnPress: (...args) => focusComposerOnPress(...args),
   closeMobileSidebar: (...args) => closeMobileSidebar(...args),
   setFeedback: (...args) => setFeedback(...args),
   showLogin: (...args) => showLogin(...args),
@@ -1163,6 +1175,7 @@ const chatPanel = createChatPanel({
   renderPaneViews: (...args) => renderPaneViews(...args),
   shownGrid: (...args) => shownGrid(...args),
   focusComposer: (...args) => focusComposer(...args),
+  focusComposerOnPress: (...args) => focusComposerOnPress(...args),
 });
 const { chatLens, syncTerminalFind, applyChatFontSize, overChat, showTerminalView } = chatPanel;
 lateChatLens = chatLens;

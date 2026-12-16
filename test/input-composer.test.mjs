@@ -52,6 +52,15 @@ test("grows the terminal composer without measuring layout inside the input even
   assert.match(appSource, /contentHeight > nextHeight \? "auto" : "hidden"/);
 });
 
+test("a tap on a conversation focuses the composer on a touch screen only after a physical keyboard", async () => {
+  assert.match(appSource, /function focusComposerOnPress\(\) \{\s+if \(desktopMedia\.matches && !usesTouchInputEnvironment\(\)\) \{ focusComposer\(\); return; \}\s+if \(!physicalKeyboardSeen \|\|/);
+  assert.match(appSource, /getClientRects\(\)\.length === 0\) return;\s+elements\.terminalInput\.focus\(\{ preventScroll: true \}\);/);
+  const paneViews = await readFile(new URL("../public/app/pane-views.js", import.meta.url), "utf8");
+  const chatLens = await readFile(new URL("../public/app/chat-lens.js", import.meta.url), "utf8");
+  assert.equal((paneViews.match(/onChatPress: \(\) => focusComposerOnPress\(\)/g) ?? []).length, 2, "split view and Herdr grid");
+  assert.match(chatLens, /chatPressTakesComposer\(event\.target\)\) return;\s+focusComposerOnPress\(\);/);
+});
+
 test("puts the caret in the composer on desktop load and pane switching", () => {
   assert.match(appSource, /function focusComposer\(\) \{\s+if \(!desktopMedia\.matches \|\| usesTouchInputEnvironment\(\) \|\|[\s\S]*?return;\s+elements\.terminalInput\.focus\(\{ preventScroll: true \}\);/);
   // Ctrl+Tab and Ctrl+1..9 activate the same pane button, so one call covers both.

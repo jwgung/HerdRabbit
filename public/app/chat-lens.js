@@ -31,7 +31,7 @@ export function createChatPanel(deps) {
     conversationRequest, api, usesTouchInputEnvironment, isLinkableTerminalPath, openTerminalPath, setFeedback,
     showNewestTerminalOutput, scheduleTerminalPark, syncComposerExpanded, resizeTerminalInput, syncSendButton,
     refreshTerminal, refreshAfterSubmission, selectedRecordsFor, viewTicket, renderPaneViews, shownGrid,
-    focusComposer, selectPane, viewFile,
+    focusComposer, focusComposerOnPress, selectPane, viewFile,
   } = deps;
   let promptDock = null;
   let terminalFind = null;
@@ -453,13 +453,14 @@ export function createChatPanel(deps) {
   applyChatFontSize(chatFontSize, { save: false });
 
   // A click on the single chat hands the typing to the composer, as a Chat
-  // cell's does (pane-grid.js); focusComposer leaves a phone's keyboard down.
+  // cell's does (pane-grid.js); a touch screen gives it the focus only after a
+  // physical keyboard was used (focusComposerOnPress).
   // Until something is typed there, the reader is still on the chat: Ctrl+F
   // finds in the conversation (composerFromChat, declared above), as it did
   // before the click moved the focus.
   elements.chatHost.addEventListener("click", (event) => {
     if (chatLens.lens !== "chat" || !chatPressTakesComposer(event.target)) return;
-    focusComposer();
+    focusComposerOnPress();
     composerFromChat = document.activeElement === elements.terminalInput;
   });
   elements.terminalInput.addEventListener("input", () => { composerFromChat = false; });
