@@ -385,6 +385,21 @@ test("the first list after a remove is read anew, not answered from the cache", 
   assert.equal(lists, 3, "and then cached again");
 });
 
+test("a remove whose answer cannot be read still drops the cached list", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  let lists = 0;
+  const service = new WbsService({ herdr: herdrRunning(["node", script]), run: async (file, args, options) => {
+    if (args[1] === "list") lists += 1;
+    if (args[1] === "remove") return "deleted some, then crashed";
+    return runFileFor(file, args, options);
+  } });
+  await service.list("w1:p1");
+  await assert.rejects(service.remove("w1:p1", ["r/a"]), (error) => error.reason === "wbs_failed");
+  const before = lists;
+  await service.list("w1:p1");
+  assert.equal(lists, before + 1, "the list after a failed remove is read anew");
+});
+
 test("a look without wbs's argv, or a failed one, keeps the pane's wbs for two looks, then not_wbs", async (context) => {
   const { script } = await fakeScript(context, printing(LIST));
   const answers = [

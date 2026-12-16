@@ -219,15 +219,23 @@ export class WbsService {
     if (asked.length) {
       // the keys cannot start with "-", so they are never read as options
       const args = [script, "remove", "--json", ...(force ? ["--force"] : []), ...(target.store ? ["--store", target.store] : []), ...asked];
-      const answer = await this.#readRemoval(args);
-      removed = answer.removed;
-      refused.push(...answer.refused);
+      try {
+        const answer = await this.#readRemoval(args);
+        removed = answer.removed;
+        refused.push(...answer.refused);
+      } finally {
+        // what a poll shares from before the deletion is stale now, also when
+        // the script deleted some records and then gave no answer
+        this.#forgetLists();
+      }
     }
-    // what a poll shares from before the deletion is stale now
+    return { removed, refused };
+  }
+
+  #forgetLists() {
     this.#reading.clear();
     this.#lists.clear();
     this.#generation++;
-    return { removed, refused };
   }
 
   // `remove --json`'s answer. The script exits 1 when it refused a key, with
