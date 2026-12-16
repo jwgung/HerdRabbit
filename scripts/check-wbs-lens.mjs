@@ -122,6 +122,15 @@ try {
       await pane.locator(".wbs-gantt").waitFor({ state: "visible" });
       assert.equal(await pane.locator(".wbs-gantt-row.is-task").count(), list.length);
       assert.equal(await pane.locator(".wbs-now").count(), 1);
+      // every Task opens folded, a Task in progress too; the arrows open the Steps (the table shares that choice)
+      assert.equal(await pane.locator(".wbs-gantt .wbs-step-open").count(), 0, "no Step is shown before an arrow is pressed");
+      const arrows = pane.locator(".wbs-gantt .wbs-task-toggle");
+      assert.equal(await arrows.count(), list.length);
+      for (let index = 0; index < list.length; index += 1) {
+        assert.equal(await arrows.nth(index).getAttribute("aria-expanded"), "false");
+        await arrows.nth(index).click();
+      }
+      assert.equal(await pane.locator('.wbs-gantt .wbs-task-toggle[aria-expanded="true"]').count(), list.length);
       assert.ok(await pane.locator(".wbs-bar.is-done").count() > 10);
       assert.equal(await pane.locator(".wbs-bar.is-stop").count(), 1, "the blocked step is red from where it stopped");
       // today's bars are not squeezed by the finished task: the newest in-progress bar is wide enough to see

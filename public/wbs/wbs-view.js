@@ -605,7 +605,7 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
   let stepsPlan = false;
   // The gantt's zoom: { width, shift } once the user zoomed or moved, else null (automatic).
   let zoom = null;
-  // The open Tasks of the gantt and the table: the user's choice, else open while in progress.
+  // The open Tasks of the gantt and the table: the user's choice, else folded.
   const toggled = new Map();
 
   const findTask = (key) => tasks?.find((task) => task?.key === key) ?? null;
@@ -613,7 +613,7 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
   const findStory = (name) => storyGroups(tasks ?? []).find((group) => (group.story ?? "") === name) ?? null;
 
   function openKeys() {
-    return new Set((tasks ?? []).filter((task) => toggled.get(task.key) ?? isActiveTask(task)).map((task) => task.key));
+    return new Set((tasks ?? []).filter((task) => toggled.get(task.key) ?? false).map((task) => task.key));
   }
 
   // An entry with what it points at, or null once the record lost it.
