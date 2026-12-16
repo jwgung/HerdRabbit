@@ -839,11 +839,13 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     try {
       const payload = await fetchJson(`/api/panes/${encodeURIComponent(paneId)}/wbs`);
       const next = Array.isArray(payload?.tasks) ? payload.tasks.filter((task) => task && typeof task === "object") : [];
-      const text = JSON.stringify(next);
+      const nextCanRemove = payload?.canRemove === true;
+      // the same text for the same answer, so a poll that learns nothing draws nothing
+      const text = `${nextCanRemove}${JSON.stringify(next)}`;
       const changed = text !== loaded || error !== null;
       tasks = next;
-      canRemove = payload?.canRemove === true;
-      loaded = text + String(canRemove);
+      canRemove = nextCanRemove;
+      loaded = text;
       error = null;
       onAvailability({ available: true });
       if (visible && (changed || now() - drawnAt >= REDRAW_MS)) draw();

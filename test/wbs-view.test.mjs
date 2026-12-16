@@ -705,3 +705,16 @@ test("in progress is the record's own lifecycle, as the script says it", async (
   assert.equal(asked.length, 3);
   assert.equal(posted[1].body.force, true);
 });
+
+test("a poll that brings nothing new does not draw the rows again", async () => {
+  for (const canRemove of [false, true]) {
+    const { view } = removableView({ canRemove });
+    view.show();
+    await settle();
+    const row = all(view.root, "wbs-gantt-row")[1];
+    assert.ok(row);
+    await view.refresh();
+    await view.refresh();
+    assert.equal(all(view.root, "wbs-gantt-row")[1], row, `the same row stays (canRemove ${canRemove})`);
+  }
+});
