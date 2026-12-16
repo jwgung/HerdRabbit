@@ -377,6 +377,57 @@ button.wbs-gantt-label:hover {
   text-decoration: underline;
 }
 
+/* Delete a Task's or a Story's records: a small icon button at the end of its line. */
+.wbs-remove {
+  flex: 0 0 auto;
+  width: 28px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--font-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wbs-story .wbs-remove {
+  margin-left: var(--space-2);
+}
+
+.wbs-remove:hover,
+.wbs-remove:focus-visible {
+  background: var(--hover-surface);
+  color: var(--danger);
+}
+
+.wbs-story {
+  display: flex;
+  align-items: center;
+}
+
+/* A phone's card has its delete button beside it. */
+.wbs-card-item.has-remove {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.wbs-card-item.has-remove .wbs-card {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wbs-card-item.has-remove .wbs-remove {
+  width: 44px;
+  min-height: 44px;
+  margin-left: 0;
+  align-self: center;
+  border: 1px solid var(--line);
+}
+
 .wbs-track {
   position: relative;
   height: 100%;
@@ -915,6 +966,11 @@ a.wbs-ref:hover {
   .wbs-back,
   .wbs-close,
   .wbs-pane .settings-choice {
+    min-height: 44px;
+  }
+
+  .wbs-remove {
+    width: 44px;
     min-height: 44px;
   }
 }

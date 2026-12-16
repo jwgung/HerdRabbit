@@ -2,7 +2,9 @@
 // plan-status's own record (GET /api/panes/:id/wbs, src/wbs.mjs) instead of
 // the terminal's characters. A wide screen shows a gantt (the default) or a
 // table; a phone shows Task cards, a Task's Steps, and one Step's record.
-// Read only: nothing here writes to the record.
+// It reads the record and only deletes: a Task's or a Story's records go
+// through plan-status's `remove` (POST /api/panes/:id/wbs/remove), after a
+// confirmation, when the server says it can (`canRemove`).
 //
 // Every word from the record is put in as text, never as markup.
 //
@@ -23,6 +25,11 @@ export const WBS_NOT_WBS_TOLERATED = 2;
 // Drawn again at least this often with unchanged data, so "now" moves on.
 const REDRAW_MS = 60_000;
 const NO_STORY = "No story";
+// A Task's `lifecycle` in progress, as plan-status's list prints it.
+const IN_PROGRESS = "\u{C9C4}\u{D589}"; // the source keeps to English text; this is the Korean word for "in progress"
+// How long what a delete left undeleted stays in the status line.
+const NOTICE_MS = 20_000;
+const REFUSED_TEXT = { in_progress: "in progress", not_found: "not found", error: "could not delete" };
 
 function el(document, tag, { className, text, attrs } = {}) {
   const node = document.createElement(tag);
@@ -80,14 +87,26 @@ function stepMark(document, step) {
 }
 
 // A Story's name opens its plan: the Tasks in it.
-function storyHeading(document, story, tag = "h3") {
+function storyHeading(document, story, tag = "h3", { canRemove = false } = {}) {
   const heading = el(document, tag, { className: "wbs-story" });
   heading.append(el(document, "button", {
     className: "wbs-story-open",
     text: story ?? NO_STORY,
     attrs: { type: "button", "data-action": "story", "data-story": story ?? "" },
   }));
+  if (canRemove) heading.append(removeButton(document, `Delete records of Story ${story ?? NO_STORY}`, { "data-story": story ?? "" }));
   return heading;
+}
+
+// The delete button of a Task (data-key) or a Story (data-story): a small
+// icon button; what it asks is in `label`. It is never inside another button.
+function removeButton(document, label, data) {
+  const button = el(document, "button", {
+    className: "wbs-remove",
+    attrs: { type: "button", "data-action": "remove", "aria-label": label, title: label, ...data },
+  });
+  button.append(el(document, "span", { text: "🗑", attrs: { "aria-hidden": "true" } }));
+  return button;
 }
 
 // A Task's issue and pull request as the page shows them, one place for every
@@ -141,7 +160,7 @@ function appendTaskLinks(document, meta, task) {
 }
 
 // A Task row's head: the arrow folds its Steps, the name opens its plan.
-function taskHead(document, task, expanded) {
+function taskHead(document, task, expanded, { canRemove = false } = {}) {
   const toggle = el(document, "button", {
     className: "wbs-task-toggle",
     text: expanded ? "▾" : "▸",
@@ -150,7 +169,9 @@ function taskHead(document, task, expanded) {
   const plan = el(document, "button", { className: "wbs-plan-open", attrs: { type: "button", "data-action": "plan", "data-key": task.key } });
   plan.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
   const refs = taskRefs(document, task);
-  return refs ? [toggle, plan, refs] : [toggle, plan];
+  const head = refs ? [toggle, plan, refs] : [toggle, plan];
+  if (canRemove) head.push(removeButton(document, `Delete record of ${taskTitle(task)}`, { "data-key": task.key }));
+  return head;
 }
 
 function percent(fraction) {
@@ -166,7 +187,7 @@ function placed(node, place) {
 // --- the gantt ---------------------------------------------------------------
 // Story, Task and Step rows; Steps only under the Tasks open (`open`: keys).
 // `zoom`: the user's width and moves (viewRange); none, the automatic range.
-export function renderGantt(document, tasks, { now, open = new Set(), selected = null, zoom = null } = {}) {
+export function renderGantt(document, tasks, { now, open = new Set(), selected = null, zoom = null, canRemove = false } = {}) {
   const range = viewRange(ganttRange(tasks, now), zoom ?? {});
   const gantt = el(document, "div", { className: "wbs-gantt" });
   const ticks = timeTicks(range);
@@ -195,13 +216,13 @@ export function renderGantt(document, tasks, { now, open = new Set(), selected =
 
   for (const group of storyGroups(tasks)) {
     const storyRow = el(document, "div", { className: "wbs-gantt-row is-story" });
-    storyRow.append(storyHeading(document, group.story, "div"));
+    storyRow.append(storyHeading(document, group.story, "div", { canRemove }));
     gantt.append(storyRow);
     for (const task of group.tasks) {
       const expanded = open.has(task.key);
       const row = el(document, "div", { className: `wbs-gantt-row is-task tone-${taskTone(task)}` });
       const label = el(document, "div", { className: "wbs-gantt-label wbs-task-line is-task-label" });
-      label.append(...taskHead(document, task, expanded), el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
+      label.append(...taskHead(document, task, expanded, { canRemove }), el(document, "span", { className: "wbs-count", text: taskProgress(task).text }));
       if (!isActiveTask(task) && lifecycleLabel(task)) label.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       // the Step each flag is on shows in its own row
       label.append(attentionBadges(document, task, { withStep: false }));
@@ -245,7 +266,7 @@ export function renderGantt(document, tasks, { now, open = new Set(), selected =
 // --- the table -------------------------------------------------------------
 // One row per Task; a Task pressed opens its Steps under it (`open`: keys, as
 // the gantt's), and a Step pressed opens its record beside the table.
-export function renderTable(document, tasks, { open = new Set(), selected = null } = {}) {
+export function renderTable(document, tasks, { open = new Set(), selected = null, canRemove = false } = {}) {
   const table = el(document, "table", { className: "wbs-table" });
   const head = el(document, "thead");
   const headRow = el(document, "tr");
@@ -256,7 +277,7 @@ export function renderTable(document, tasks, { open = new Set(), selected = null
     const body = el(document, "tbody");
     const storyRow = el(document, "tr", { className: "is-story" });
     const storyCell = el(document, "th", { attrs: { colspan: "5", scope: "colgroup" } });
-    storyCell.append(storyHeading(document, group.story, "span"));
+    storyCell.append(storyHeading(document, group.story, "span", { canRemove }));
     storyRow.append(storyCell);
     body.append(storyRow);
     for (const task of group.tasks) {
@@ -264,7 +285,7 @@ export function renderTable(document, tasks, { open = new Set(), selected = null
       const row = el(document, "tr", { className: `is-task tone-${taskTone(task)}` });
       const name = el(document, "th", { attrs: { scope: "row" } });
       const head = el(document, "span", { className: "wbs-task-line" });
-      head.append(...taskHead(document, task, expanded));
+      head.append(...taskHead(document, task, expanded, { canRemove }));
       name.append(head);
       if (!isActiveTask(task) && lifecycleLabel(task)) head.append(el(document, "span", { className: "ui-badge", text: lifecycleLabel(task) }));
       const stages = el(document, "td");
@@ -303,14 +324,14 @@ export function renderTable(document, tasks, { open = new Set(), selected = null
 
 // --- a phone ----------------------------------------------------------------
 // Task cards by Story: the current step, n/m, the stages and what needs a look.
-export function renderCards(document, tasks) {
+export function renderCards(document, tasks, { canRemove = false } = {}) {
   const list = el(document, "div", { className: "wbs-cards" });
   for (const group of storyGroups(tasks)) {
     const section = el(document, "section", { className: "wbs-card-group" });
-    section.append(storyHeading(document, group.story));
+    section.append(storyHeading(document, group.story, "h3", { canRemove }));
     const items = el(document, "ul", { className: "wbs-card-list" });
     for (const task of group.tasks) {
-      const item = el(document, "li");
+      const item = el(document, "li", { className: canRemove ? "wbs-card-item has-remove" : "wbs-card-item" });
       const card = el(document, "button", { className: `wbs-card tone-${taskTone(task)}`, attrs: { type: "button", "data-action": "task", "data-key": task.key } });
       const top = el(document, "span", { className: "wbs-card-top" });
       top.append(el(document, "span", { className: "wbs-name", text: taskTitle(task) }));
@@ -326,6 +347,8 @@ export function renderCards(document, tasks) {
       card.append(top, now, progress);
       if (taskAttention(task).length) card.append(attentionBadges(document, task));
       item.append(card);
+      // beside the card, not in it: a button holds no button
+      if (canRemove) item.append(removeButton(document, `Delete record of ${taskTitle(task)}`, { "data-key": task.key }));
       items.append(item);
     }
     section.append(items);
@@ -521,7 +544,8 @@ export function renderTaskPlan(document, task, { back = null, close = false } = 
 // phone's. `onAvailability({ available, reason })` hears whether the pane
 // has a WBS to show.
 export function createWbsView({ paneId, document = globalThis.document, fetchJson, compact = () => false,
-  onAvailability = () => {}, now = () => Date.now(), refreshMs = WBS_REFRESH_MS,
+  onAvailability = () => {}, now = () => Date.now(), refreshMs = WBS_REFRESH_MS, postJson = null,
+  confirm = (text) => globalThis.confirm(text),
   timers = { setInterval: (...args) => globalThis.setInterval(...args), clearInterval: (id) => globalThis.clearInterval(id) } }) {
   const root = el(document, "div", { className: "wbs-pane", attrs: { "data-pane-id": paneId } });
   root.hidden = true;
@@ -556,6 +580,12 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
   root.append(toolbar, main);
 
   let tasks = null;
+  // whether plan-status has `remove` (the server says); the delete buttons show only then
+  let canRemove = false;
+  // what the last delete did when something was not deleted, shown in the status line for a while
+  let notice = null;
+  let noticeAt = 0;
+  let removing = false;
   let loaded = "";
   // not_wbs answers in a row since the last list: herdr now and then cannot
   // tell what a pane runs, so a WBS already on screen stays for a few.
@@ -652,8 +682,9 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
       zoomOut.disabled = nextWidth(span, "out") === null;
       fit.setAttribute("aria-pressed", String(zoom === null));
     }
-    status.textContent = error ? error : tasks ? `Updated ${clockText(new Date(drawnAt).toISOString(), drawnAt)}` : "Loading WBS…";
-    status.setAttribute("data-error", String(Boolean(error)));
+    if (notice && now() - noticeAt > NOTICE_MS) notice = null;
+    status.textContent = error ? error : notice ? notice : tasks ? `Updated ${clockText(new Date(drawnAt).toISOString(), drawnAt)}` : "Loading WBS…";
+    status.setAttribute("data-error", String(Boolean(error || notice)));
     if (tasks === null) return;
     const keep = focusKey();
     const scroll = body.scrollTop;
@@ -665,14 +696,14 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     } else if (phone) {
       const shown = live(screens);
       screens = shown.map(({ entry }) => entry);
-      content = shown.length ? renderEntry(shown.at(-1), backText(shown) ?? "Tasks", false, time) : renderCards(document, tasks);
+      content = shown.length ? renderEntry(shown.at(-1), backText(shown) ?? "Tasks", false, time) : renderCards(document, tasks, { canRemove });
     } else {
       const shown = live(side);
       side = shown.map(({ entry }) => entry);
       const top = side.at(-1);
       const selected = top?.kind === "step" ? top : null;
-      content = mode === "table" ? renderTable(document, tasks, { open: openKeys(), selected })
-        : renderGantt(document, tasks, { now: time, open: openKeys(), selected, zoom });
+      content = mode === "table" ? renderTable(document, tasks, { open: openKeys(), selected, canRemove })
+        : renderGantt(document, tasks, { now: time, open: openKeys(), selected, zoom, canRemove });
       if (shown.length) {
         panel = renderEntry(shown.at(-1), backText(shown), true, time);
         detail.setAttribute("aria-label", SIDE_LABEL[top.kind]);
@@ -765,18 +796,61 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     else if (action === "plan") open({ kind: "plan", key }, target);
     else if (action === "task") open({ kind: "task", key }, target);
     else if (action === "step") open({ kind: "step", key, step }, target);
+    else if (action === "remove") removeClicked(key, story);
     else if (action === "close") { side = []; draw(); }
     else if (action === "back" && compact()) { screens = screens.slice(0, -1); moved(); }
     else if (action === "back") { side = side.slice(0, -1); draw(); }
   });
 
+  // A delete button pressed: a Task's (`key`) or a Story's (`story`).
+  function removeClicked(key, story) {
+    if (key !== undefined) {
+      const task = findTask(key);
+      if (task) void removeRecords(taskTitle(task), [task], { story: false });
+      return;
+    }
+    const group = findStory(story ?? "");
+    if (group) void removeRecords(group.story ?? NO_STORY, group.tasks, { story: true });
+  }
+
+  // Deletes the records of `list` (a Task alone, or a Story's Tasks) after a
+  // confirmation. Tasks in progress (the record's own `lifecycle`, as the
+  // script judges it) are asked about once more, and only that answer sends force.
+  async function removeRecords(name, list, { story }) {
+    if (removing || !canRemove || typeof postJson !== "function" || !list.length) return;
+    const running = list.filter((task) => task.lifecycle === IN_PROGRESS).length;
+    const question = story
+      ? `Delete the records of ${list.length} Task${list.length === 1 ? "" : "s"} in Story ${name}?`
+      : `Delete the record of ${name}?`;
+    if (!confirm(question)) return;
+    if (running && !confirm(`Includes ${running} Task${running === 1 ? "" : "s"} in progress. Delete ${running === 1 ? "it" : "them"} anyway?`)) return;
+    removing = true;
+    try {
+      const answer = await postJson(`/api/panes/${encodeURIComponent(paneId)}/wbs/remove`, { keys: list.map((task) => task.key), force: running > 0 });
+      const refused = Array.isArray(answer?.refused) ? answer.refused : [];
+      notice = refused.length ? `Not deleted: ${refused.map((item) => `${item?.key} (${REFUSED_TEXT[item?.reason] ?? "refused"})`).join(", ")}` : null;
+    } catch (failure) {
+      notice = failure?.details?.reason === "wbs_no_remove" ? "This wbs cannot delete records yet." : "Couldn't delete. Try again.";
+    } finally {
+      removing = false;
+    }
+    noticeAt = now();
+    // a poll that started before the deletion would still show the old list
+    if (pending) await pending;
+    await refresh();
+    if (visible) draw();
+  }
+
   async function load() {
     try {
       const payload = await fetchJson(`/api/panes/${encodeURIComponent(paneId)}/wbs`);
       const next = Array.isArray(payload?.tasks) ? payload.tasks.filter((task) => task && typeof task === "object") : [];
-      const text = JSON.stringify(next);
+      const nextCanRemove = payload?.canRemove === true;
+      // the same text for the same answer, so a poll that learns nothing draws nothing
+      const text = `${nextCanRemove}${JSON.stringify(next)}`;
       const changed = text !== loaded || error !== null;
       tasks = next;
+      canRemove = nextCanRemove;
       loaded = text;
       error = null;
       notWbsInRow = 0;

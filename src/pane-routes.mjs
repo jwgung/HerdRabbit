@@ -100,6 +100,17 @@ export function createPaneRoutes({
   requireSameOrigin,
   maxBodyBytes,
 }) {
+  // A wbs call's answer; a pane that cannot say is a 404 (a failed script a
+  // 502) whose details.reason says why.
+  async function wbsAnswer(call) {
+    try {
+      return await call();
+    } catch (error) {
+      if (!(error instanceof WbsUnavailable)) throw error;
+      throw new HttpError(error.reason === "wbs_failed" ? 502 : 404, "wbs_unavailable", error.message, { reason: error.reason });
+    }
+  }
+
   // A write that carries JSON: the token first, then the body.
   async function writeBody(request) {
     requireWrite(request);
@@ -212,19 +223,24 @@ export function createPaneRoutes({
     } },
 
     // A pane running `wbs`: its plans as plan-status's `list --json` printed
-    // them ({ tasks }), for the WBS lens. A pane that is not running wbs (or a
+    // them ({ tasks, canRemove }), for the WBS lens. A pane that is not running wbs (or a
     // connected PC's, whose processes this machine cannot see) is a 404 whose
     // details.reason says why.
     { method: "GET", pattern: pane("/wbs"), async handle({ request, response, match }) {
       requireSameOrigin(request);
       const paneId = decodePaneId(match[1]);
       if (!wbsService) throw new HttpError(404, "wbs_unavailable", "WBS is not available here.", { reason: "not_wbs" });
-      try {
-        sendJson(response, 200, await wbsService.list(paneId));
-      } catch (error) {
-        if (!(error instanceof WbsUnavailable)) throw error;
-        throw new HttpError(error.reason === "wbs_failed" ? 502 : 404, "wbs_unavailable", error.message, { reason: error.reason });
-      }
+      sendJson(response, 200, await wbsAnswer(() => wbsService.list(paneId)));
+    } },
+
+    // Deletes Task records of a wbs pane's store ({ keys, force? }) through
+    // plan-status's `remove`: { removed, refused }. A Task in progress is
+    // refused unless `force`. A script without `remove` is a 404 (wbs_no_remove).
+    { method: "POST", pattern: pane("/wbs/remove"), async handle({ request, response, match }) {
+      const body = await writeBody(request);
+      const paneId = decodePaneId(match[1]);
+      if (!wbsService) throw new HttpError(404, "wbs_unavailable", "WBS is not available here.", { reason: "not_wbs" });
+      sendJson(response, 200, await wbsAnswer(() => wbsService.remove(paneId, body.keys, { force: body.force === undefined ? false : body.force })));
     } },
 
     // One tool call's whole output (capped), which a page only previews.
