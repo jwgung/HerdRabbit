@@ -1,7 +1,7 @@
-import { createElement } from "./dom.js?v=1.4.80";
+import { createElement } from "./dom.js?v=1.4.81";
 import {
   marketplaceDetails, marketplaceInstalled, marketplaceSummary, marketplaceUrl,
-} from "./plugin-model.js?v=1.4.80";
+} from "./plugin-model.js?v=1.4.81";
 
 const SEARCH_DELAY_MS = 300;
 const PAGE = 50;
