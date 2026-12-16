@@ -1759,9 +1759,10 @@ try {
     assert.equal(menus.remote, 0, "a connected PC's pane rows have no ⋯");
     assert.deepEqual(menus.localRow, ["Rename", "even-layout", "separate-all", "Close tab"]);
     assert.deepEqual(menus.remoteRow, ["Rename", "Close tab"], "no Even out or Separate all for a connected PC");
-    // A session of one pane has nothing to even out or separate.
+    // A session of one pane has nothing to even out or separate; it is not the
+    // selected pane's, so it can be added to a split view with that pane.
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.tab-group[data-tab-id="w1:t2"] .session-row > .session-action-menu .sidebar-action-item')]
-      .map((item) => item.dataset.action ?? item.textContent)), ["Rename", "Close tab"]);
+      .map((item) => item.dataset.action ?? item.textContent)), ["Rename", "add-to-split-view", "Close tab"]);
 
     // Close from a pane row asks first when its agent is waiting for an
     // answer or working; a dismissed close asks the server nothing.
