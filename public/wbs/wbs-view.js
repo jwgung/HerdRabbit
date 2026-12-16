@@ -26,7 +26,7 @@ const NO_STORY = "No story";
 const IN_PROGRESS = "\u{C9C4}\u{D589}"; // the source keeps to English text; this is the Korean word for "in progress"
 // How long what a delete left undeleted stays in the status line.
 const NOTICE_MS = 20_000;
-const REFUSED_TEXT = { in_progress: "in progress", not_found: "not found" };
+const REFUSED_TEXT = { in_progress: "in progress", not_found: "not found", error: "could not delete" };
 
 function el(document, tag, { className, text, attrs } = {}) {
   const node = document.createElement(tag);

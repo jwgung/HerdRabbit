@@ -223,7 +223,7 @@ export function createPaneRoutes({
     } },
 
     // A pane running `wbs`: its plans as plan-status's `list --json` printed
-    // them ({ tasks }), for the WBS lens. A pane that is not running wbs (or a
+    // them ({ tasks, canRemove }), for the WBS lens. A pane that is not running wbs (or a
     // connected PC's, whose processes this machine cannot see) is a 404 whose
     // details.reason says why.
     { method: "GET", pattern: pane("/wbs"), async handle({ request, response, match }) {
