@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   MAX_SPLITS,
+  LAST_OPEN_SPLIT_STORAGE_KEY,
   OPEN_SPLIT_STORAGE_KEY,
   VIEW_SPLITS_STORAGE_KEY,
   VIEW_SPLIT_STORAGE_KEY,
@@ -135,9 +136,48 @@ test("each window opens its own split again on reload, or none", () => {
   writeOpenSplit(session, { id: 5, tree: two("x", "y"), shown: true });
   assert.deepEqual(loadViewSplits(local, session).open, { id: null, tree: null, shown: false, focus: null }, "a split gone meanwhile");
   writeOpenSplit(session, { id: null, tree: null, shown: false });
-  assert.equal(session.store.has(OPEN_SPLIT_STORAGE_KEY), false);
+  assert.deepEqual(JSON.parse(session.store.get(OPEN_SPLIT_STORAGE_KEY)), { id: null }, "none is this window's own too");
   assert.deepEqual(loadViewSplits(broken, broken), { splits: [], open: { id: null, tree: null, shown: false, focus: null } });
   assert.deepEqual(loadViewSplits(null, null).splits, []);
+});
+
+test("a window with no split of its own opens the last one any window showed, as it was left", () => {
+  const local = memoryStorage();
+  writeViewSplits(local, putSplit(putSplit([], 1, two("a", "b"), "a"), 2, two("c", "d"), "d"));
+  const first = memoryStorage();
+  writeOpenSplit(first, { id: 2, tree: two("c", "d"), shown: true }, local);
+  assert.deepEqual(JSON.parse(local.store.get(LAST_OPEN_SPLIT_STORAGE_KEY)), { id: 2, shown: true });
+  // A new window, or an app the system closed: its session storage is empty.
+  const fresh = memoryStorage();
+  assert.deepEqual(loadViewSplits(local, fresh).open, { id: 2, tree: two("c", "d"), shown: true, focus: "d" });
+  assert.deepEqual(JSON.parse(fresh.store.get(OPEN_SPLIT_STORAGE_KEY)), { id: 2, shown: true }, "and it is this window's own now");
+  // Left for a pane alone: it opens that way, with Back to split view.
+  writeOpenSplit(first, { id: 2, tree: two("c", "d"), shown: false }, local);
+  assert.equal(loadViewSplits(local, memoryStorage()).open.shown, false);
+  // A window's own, none included, comes first.
+  const own = memoryStorage();
+  writeOpenSplit(own, { id: 1, tree: two("a", "b"), shown: true });
+  assert.equal(loadViewSplits(local, own).open.id, 1);
+  const none = memoryStorage();
+  writeOpenSplit(none, { id: null, tree: null, shown: false });
+  assert.equal(loadViewSplits(local, none).open.id, null, "a window that showed none reloads with none");
+  // A split closed (or ended with one tile) takes the last one with it.
+  writeOpenSplit(first, { id: null, tree: null, shown: false }, local);
+  assert.equal(local.store.has(LAST_OPEN_SPLIT_STORAGE_KEY), false);
+  assert.equal(loadViewSplits(local, memoryStorage()).open.id, null);
+  // A last one no longer in the list (closed or pruned meanwhile) is dropped.
+  local.store.set(LAST_OPEN_SPLIT_STORAGE_KEY, JSON.stringify({ id: 5, shown: true }));
+  assert.deepEqual(loadViewSplits(local, memoryStorage()).open, { id: null, tree: null, shown: false, focus: null });
+  assert.equal(local.store.has(LAST_OPEN_SPLIT_STORAGE_KEY), false);
+  for (const raw of ["{not json", JSON.stringify({ id: "x" })]) {
+    local.store.set(LAST_OPEN_SPLIT_STORAGE_KEY, raw);
+    assert.equal(loadViewSplits(local, memoryStorage()).open.id, null, raw);
+  }
+  // Storage that throws is passed over.
+  assert.doesNotThrow(() => writeOpenSplit(broken, { id: 1, tree: two("a", "b"), shown: true }, broken));
+  assert.equal(loadViewSplits(local, broken).open.id, null);
+  local.store.set(LAST_OPEN_SPLIT_STORAGE_KEY, JSON.stringify({ id: 1, shown: true }));
+  assert.equal(loadViewSplits(local, broken).open.id, 1, "no session storage: the last one still opens");
 });
 
 test("the one view split an earlier version kept for the window joins the list", () => {

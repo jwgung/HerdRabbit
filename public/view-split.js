@@ -206,12 +206,16 @@ function readLegacyViewSplit(storage) {
 // MAX_SPLITS that it keeps for as long as it lasts: { id, tree, focus }, in
 // order of number. The list is in local storage, so every window of this
 // browser has it and it outlasts them; which split a window shows, and
-// whether it is on screen, is that window's own, in its session storage.
+// whether it is on screen, is that window's own, in its session storage. The
+// last one any window wrote is kept in local storage too, for a window that
+// has none of its own yet (a new window, or an app the system closed): it
+// opens as the window that wrote it was left.
 // A pane is a tile of one split at most: put in one, it leaves any other.
 
 export const MAX_SPLITS = 8;
 export const VIEW_SPLITS_STORAGE_KEY = "herdrbridge-view-splits";
 export const OPEN_SPLIT_STORAGE_KEY = "herdrbridge-view-split-open";
+export const LAST_OPEN_SPLIT_STORAGE_KEY = "herdrbridge-view-split-last-open";
 // The marks in the sidebar have four colours; 5 to 8 have them again.
 const SPLIT_HUES = 4;
 
@@ -311,30 +315,52 @@ export function writeViewSplits(storage, list) {
 }
 
 // Which split this window shows (`id`) and whether it is on screen (false
-// while a pane is open alone, with Back to split view).
-export function writeOpenSplit(storage, { id, tree, shown }) {
+// while a pane is open alone, with Back to split view), in its session
+// storage: { id: null } when none, so a reload knows this window has its own.
+// Given `local` too, it is also the browser's last (see loadViewSplits),
+// which none removes.
+export function writeOpenSplit(session, { id, tree, shown }, local = null) {
+  const open = validSplitId(id) && tree ? { id, shown: Boolean(shown) } : null;
   try {
-    if (!validSplitId(id) || !tree) storage?.removeItem(OPEN_SPLIT_STORAGE_KEY);
-    else storage?.setItem(OPEN_SPLIT_STORAGE_KEY, JSON.stringify({ id, shown: Boolean(shown) }));
+    session?.setItem(OPEN_SPLIT_STORAGE_KEY, JSON.stringify(open ?? { id: null }));
   } catch { /* storage blocked: the open split lasts until the page goes */ }
+  if (!local) return;
+  try {
+    if (open) local.setItem(LAST_OPEN_SPLIT_STORAGE_KEY, JSON.stringify(open));
+    else local.removeItem(LAST_OPEN_SPLIT_STORAGE_KEY);
+  } catch { /* storage blocked: a new window opens with no split */ }
 }
 
-function readOpenSplit(storage) {
+// The split kept under `key`: { id, shown }, null for none, or undefined
+// when nothing (readable) is kept there.
+function readOpenSplit(storage, key) {
   try {
-    const value = JSON.parse(storage?.getItem(OPEN_SPLIT_STORAGE_KEY) ?? "null");
+    const raw = storage?.getItem(key);
+    if (raw == null) return undefined;
+    const value = JSON.parse(raw);
     return validSplitId(value?.id) ? { id: value.id, shown: value.shown !== false } : null;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
 // The browser's splits (`local`) and the one this window shows (`session`),
-// as { splits, open: { id, tree, shown, focus } }. The view split an earlier
+// as { splits, open: { id, tree, shown, focus } }. A window with none of its
+// own in session storage (a new window, or an app the system closed) takes
+// the last one any window showed, on screen or left for a pane alone as it
+// was; a last one no longer in the list is dropped. The view split an earlier
 // version kept for this window joins the list, under the lowest number free;
 // with all MAX_SPLITS kept it waits in session storage for one to close.
 export function loadViewSplits(local, session) {
   let splits = readViewSplits(local);
-  let open = readOpenSplit(session);
+  let open = readOpenSplit(session, OPEN_SPLIT_STORAGE_KEY);
+  if (open === undefined) {
+    open = readOpenSplit(local, LAST_OPEN_SPLIT_STORAGE_KEY) ?? null;
+    if (open && !splits.some((item) => item.id === open.id)) {
+      try { local.removeItem(LAST_OPEN_SPLIT_STORAGE_KEY); } catch { /* dropped again next load */ }
+      open = null;
+    }
+  }
   const legacy = readLegacyViewSplit(session);
   const legacyId = legacy ? nextSplitId(splits) : null;
   if (legacyId) {
