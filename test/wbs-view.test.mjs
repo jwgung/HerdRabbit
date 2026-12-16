@@ -548,3 +548,116 @@ test("a phone has no gantt time controls", async () => {
   await settle();
   assert.equal(all(view.root, "wbs-zoom")[0].hidden, true);
 });
+
+test("the renderers have delete buttons only when asked, and a card's is beside it, not inside", () => {
+  const document = fakeDocument();
+  for (const draw of [renderGantt.bind(null, document, LIST, { now: NOW }), renderTable.bind(null, document, LIST), renderCards.bind(null, document, LIST)]) {
+    assert.equal(all(draw(), "wbs-remove").length, 0);
+  }
+  const buttons = (node) => all(node, "wbs-remove");
+  const gantt = renderGantt(document, LIST, { now: NOW, canRemove: true });
+  assert.equal(buttons(gantt).filter((node) => node.dataset.key).length, LIST.length);
+  assert.deepEqual(buttons(gantt).filter((node) => node.dataset.story !== undefined).map((node) => node.dataset.story),
+    ["", "Story A: 데이터 API 전환", "Story B: 수집 성능 측정"]);
+  const table = renderTable(document, LIST, { canRemove: true });
+  assert.equal(buttons(table).length, LIST.length + 3);
+  const cards = renderCards(document, LIST, { canRemove: true });
+  assert.equal(buttons(cards).length, LIST.length + 3);
+  for (const button of buttons(cards)) {
+    assert.equal(button.tagName, "BUTTON");
+    assert.equal(button.dataset.action, "remove");
+    assert.equal(button.getAttribute("type"), "button");
+    assert.match(button.getAttribute("aria-label"), /^Delete record/u);
+    for (let at = button.parentNode; at; at = at.parentNode) assert.notEqual(at.tagName, "BUTTON", "a button inside a button");
+  }
+  assert.match(buttons(gantt)[1].getAttribute("aria-label"), /^Delete record of Task 1/u);
+});
+
+function removableView({ compact = false, canRemove = true, sure = true, postJson } = {}) {
+  const document = fakeDocument();
+  const posted = [];
+  const asked = [];
+  let tasks = LIST;
+  const view = createWbsView({
+    paneId: "w1:p1", document, compact: () => compact, now: () => NOW,
+    fetchJson: async () => ({ tasks, canRemove }),
+    postJson: postJson ?? (async (path, body) => {
+      posted.push({ path, body });
+      tasks = tasks.filter((task) => !body.keys.includes(task.key));
+      return { removed: body.keys.map((key) => ({ key, lifecycle: "" })), refused: [] };
+    }),
+    confirm: (text) => { asked.push(text); return sure; },
+    timers: { setInterval: () => 1, clearInterval() {} },
+  });
+  return { view, posted, asked, document };
+}
+
+const removeButton = (root, data) => all(root, "wbs-remove").find((node) => Object.entries(data).every(([name, value]) => node.dataset[name] === value));
+
+test("a finished Task's record is deleted after a confirmation, and the list is read again", async () => {
+  const { view, posted, asked } = removableView();
+  view.show();
+  await settle();
+  press(view.root, removeButton(view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  assert.deepEqual(asked, ["Delete the record of Task 1: 라우트 구현 <b>1</b>?"]);
+  assert.deepEqual(posted, [{ path: "/api/panes/w1%3Ap1/wbs/remove", body: { keys: ["demo-repo/task-1"], force: false } }]);
+  assert.equal(removeButton(view.root, { key: "demo-repo/task-1" }), undefined, "gone from the list");
+  assert.equal(all(view.root, "wbs-status")[0].getAttribute("data-error"), "false");
+});
+
+test("a Story's delete counts its Tasks, warns about Tasks in progress and sends force", async () => {
+  const { view, posted, asked } = removableView();
+  view.show();
+  await settle();
+  press(view.root, removeButton(view.root, { story: "Story B: 수집 성능 측정" }));
+  await settle();
+  assert.deepEqual(asked, ["Delete the records of 1 Task in Story Story B: 수집 성능 측정?\n\nIncludes 1 Task in progress."]);
+  assert.deepEqual(posted[0].body, { keys: ["demo-repo/task-9"], force: true });
+  press(view.root, removeButton(view.root, { story: "Story A: 데이터 API 전환" }));
+  await settle();
+  assert.match(asked[1], /^Delete the records of 7 Tasks in Story Story A/u);
+  assert.match(asked[1], /Includes 7 Tasks in progress\.$/u);
+  assert.equal(posted[1].body.keys.length, 7);
+});
+
+test("a declined confirmation sends nothing; a view whose server cannot remove has no buttons", async () => {
+  const declined = removableView({ sure: false });
+  declined.view.show();
+  await settle();
+  press(declined.view.root, removeButton(declined.view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  assert.equal(declined.asked.length, 1);
+  assert.deepEqual(declined.posted, []);
+  const none = removableView({ canRemove: false });
+  none.view.show();
+  await settle();
+  assert.equal(all(none.view.root, "wbs-remove").length, 0);
+});
+
+test("a phone's cards have delete buttons that press through to the same request", async () => {
+  const { view, posted } = removableView({ compact: true });
+  view.show();
+  await settle();
+  press(view.root, removeButton(view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  assert.deepEqual(posted[0].body.keys, ["demo-repo/task-1"]);
+});
+
+test("what the script refused, and a failed request, are said in the status line", async () => {
+  const refusing = removableView({ postJson: async () => ({ removed: [], refused: [{ key: "demo-repo/task-1", reason: "in_progress" }] }) });
+  refusing.view.show();
+  await settle();
+  press(refusing.view.root, removeButton(refusing.view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  const status = all(refusing.view.root, "wbs-status")[0];
+  assert.equal(status.textContent, "Not deleted: demo-repo/task-1 (in progress)");
+  assert.equal(status.getAttribute("data-error"), "true");
+
+  const failing = removableView({ postJson: async () => { throw Object.assign(new Error("x"), { code: "wbs_unavailable", details: { reason: "wbs_no_remove" } }); } });
+  failing.view.show();
+  await settle();
+  press(failing.view.root, removeButton(failing.view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  assert.equal(all(failing.view.root, "wbs-status")[0].textContent, "This wbs cannot delete records yet.");
+});

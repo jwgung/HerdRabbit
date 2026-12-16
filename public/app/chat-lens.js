@@ -80,6 +80,7 @@ export function createChatPanel(deps) {
       wbs: ({ paneId, document: page, onAvailability }) => kept(createWbsView({
         paneId, document: page, onAvailability,
         fetchJson: (path) => api(path),
+        postJson: (path, body) => api(path, { method: "POST", body }),
         compact: () => !desktopMedia.matches,
       })),
       htop: ({ paneId, document: page, onAvailability, onViewInTerminal }) => kept(createHtopView({

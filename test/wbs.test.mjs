@@ -1,4 +1,5 @@
 import test from "node:test";
+import { execFile } from "node:child_process";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -55,6 +56,10 @@ async function fakeScript(context, body) {
 }
 
 const printing = (value) => `process.stdout.write(${JSON.stringify(JSON.stringify(value))});\n`;
+// What WbsService runs by default (execFile, no shell), for a test's own run() to wrap.
+const runFileFor = (file, args, options) => new Promise((resolve, reject) => {
+  execFile(file, args, options, (error, stdout) => (error ? reject(Object.assign(error, { stdout })) : resolve(stdout)));
+});
 const herdrRunning = (argv) => ({ async paneProcessInfo() { return { process_info: { foreground_processes: [{ pid: 9, argv }] } }; } });
 
 test("a wbs pane's plans are what the script's list --json printed, run without a shell", async (context) => {
@@ -62,14 +67,14 @@ test("a wbs pane's plans are what the script's list --json printed, run without 
 if (process.argv.slice(2).join(" ") !== "list --json") { console.error("wrong args"); process.exit(2); }
 ${printing(LIST)}`);
   const service = new WbsService({ herdr: herdrRunning(["node", script]) });
-  assert.deepEqual(await service.list("w1:p1"), { tasks: LIST });
+  assert.deepEqual(await service.list("w1:p1"), { tasks: LIST, canRemove: false });
 });
 
 test("the store wbs was pointed at is the one listed", async (context) => {
   const { script } = await fakeScript(context,
     'process.stdout.write(JSON.stringify([{ key: process.argv.slice(2).join(" ") }]));\n');
   const service = new WbsService({ herdr: herdrRunning(["node", script, "--store", "/data/plans"]) });
-  assert.deepEqual(await service.list("w1:p1"), { tasks: [{ key: "list --json --store /data/plans" }] });
+  assert.deepEqual(await service.list("w1:p1"), { tasks: [{ key: "list --json --store /data/plans" }], canRemove: false });
 });
 
 test("a pane that is not wbs, a missing script and a failed list each say why", async (context) => {
@@ -117,14 +122,15 @@ test("a list larger than the limit is refused, and the run is shared by pages as
     },
   });
   const answers = await Promise.all([service.list("w1:p1"), service.list("w1:p1"), service.list("w1:p1")]);
-  assert.equal(calls.length, 1);
+  const lists = () => calls.filter((call) => call.args[1] === "list");
+  assert.equal(lists().length, 1);
   for (const answer of answers) assert.equal(answer.tasks.length, LIST.length);
-  assert.equal(calls[0].file, process.execPath);
-  assert.deepEqual(calls[0].args.slice(1), ["list", "--json"]);
-  assert.equal(calls[0].options.shell, undefined);
-  assert.ok(calls[0].options.timeout > 0 && calls[0].options.maxBuffer > 0);
+  assert.equal(lists()[0].file, process.execPath);
+  assert.deepEqual(lists()[0].args.slice(1), ["list", "--json"]);
+  assert.equal(lists()[0].options.shell, undefined);
+  assert.ok(lists()[0].options.timeout > 0 && lists()[0].options.maxBuffer > 0);
   await service.list("w1:p1");
-  assert.equal(calls.length, 2, "a later poll runs it again");
+  assert.equal(lists().length, 2, "a later poll runs it again");
 });
 
 test("GET /api/panes/:id/wbs answers the list, or a 404 with the reason", async (context) => {
@@ -142,7 +148,7 @@ test("GET /api/panes/:id/wbs answers the list, or a 404 with the reason", async 
   const origin = `http://127.0.0.1:${app.server.address().port}`;
   const ok = await fetch(`${origin}/api/panes/${encodeURIComponent("w1:p1")}/wbs`);
   assert.equal(ok.status, 200);
-  assert.deepEqual(await ok.json(), { tasks: LIST });
+  assert.deepEqual(await ok.json(), { tasks: LIST, canRemove: false });
   const no = await fetch(`${origin}/api/panes/${encodeURIComponent("w1:p2")}/wbs`);
   assert.equal(no.status, 404);
   const body = await no.json();
@@ -165,4 +171,125 @@ test("the snapshot marks an agent-less pane running wbs, and only that pane", as
   await new AttachedClaudePanes({ configDir: "/nowhere" }).enrich(snapshot, herdr);
   assert.deepEqual(snapshot.panes.map((pane) => pane.wbs === true), [true, false, false, false]);
   assert.equal(snapshot.panes[0].agent, undefined, "a wbs pane is not named an agent");
+});
+
+// A plan-status.mjs that has `remove`: --help lists it, list gives two Tasks (b is in progress),
+// remove deletes what it can and exits 1 when it refused one. A removed Task's "lifecycle" is the
+// argument list the script got, so a test sees the exact command.
+const REMOVING = `
+const args = process.argv.slice(2);
+if (args[0] === "--help") process.stdout.write("Commands\\n  remove [--force] <key>...\\n");
+else if (args[0] === "list") process.stdout.write(JSON.stringify([{ key: "r/a", lifecycle: "종료" }, { key: "r/b", lifecycle: "진행" }]));
+else if (args[0] === "remove") {
+  const force = args.includes("--force");
+  const keys = args.slice(1).filter((word) => !word.startsWith("--") && word !== args[args.indexOf("--store") + 1]);
+  const refused = keys.filter((key) => key === "r/b" && !force).map((key) => ({ key, reason: "in_progress" }));
+  const removed = keys.filter((key) => !refused.some((item) => item.key === key)).map((key) => ({ key, lifecycle: args.join(" ") }));
+  process.stdout.write(JSON.stringify({ removed, refused }));
+  process.exit(refused.length ? 1 : 0);
+} else process.exit(2);
+`;
+const errorOf = (promise) => promise.then(() => null, (thrown) => thrown);
+
+test("list says whether the script has remove, from its --help, asked once", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  const calls = [];
+  const run = async (file, args, options) => { calls.push(args.slice(1)); return runFileFor(file, args, options); };
+  const service = new WbsService({ herdr: herdrRunning(["node", script]), run });
+  assert.equal((await service.list("w1:p1")).canRemove, true);
+  assert.equal((await service.list("w1:p1")).canRemove, true);
+  assert.equal(calls.filter((args) => args[0] === "--help").length, 1);
+  const { script: old } = await fakeScript(context, printing(LIST));
+  assert.equal((await new WbsService({ herdr: herdrRunning(["node", old]) }).list("w1:p1")).canRemove, false);
+});
+
+test("remove runs the script's remove without a shell, with force and store, and gives its answer even when it exits 1", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  const service = new WbsService({ herdr: herdrRunning(["node", script, "--store", "/data/plans"]) });
+  const kept = await service.remove("w1:p1", ["r/a", "r/b"]);
+  assert.deepEqual(kept.removed, [{ key: "r/a", lifecycle: "remove --json --store /data/plans r/a r/b" }]);
+  assert.deepEqual(kept.refused, [{ key: "r/b", reason: "in_progress" }]);
+  const forced = await service.remove("w1:p1", ["r/b"], { force: true });
+  assert.deepEqual(forced, { removed: [{ key: "r/b", lifecycle: "remove --json --force --store /data/plans r/b" }], refused: [] });
+});
+
+test("remove refuses keys the list lacks without asking the script, and leaves bad keys as 400s", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  const calls = [];
+  const service = new WbsService({ herdr: herdrRunning(["node", script]), run: async (file, args, options) => { calls.push(args.slice(1)); return runFileFor(file, args, options); } });
+  const answer = await service.remove("w1:p1", ["r/a", "r/nothere", "r/a"]);
+  assert.deepEqual(answer.refused, [{ key: "r/nothere", reason: "not_found" }]);
+  assert.deepEqual(answer.removed.map((item) => item.key), ["r/a"], "a key given twice is asked once");
+  calls.length = 0;
+  assert.deepEqual(await service.remove("w1:p1", ["r/x"]), { removed: [], refused: [{ key: "r/x", reason: "not_found" }] });
+  assert.equal(calls.some((args) => args[0] === "remove"), false);
+
+  for (const keys of [undefined, "r/a", [], Array.from({ length: 201 }, (_, i) => `r/k${i}`), [7], ["r"], ["r/a/b"], ["../a"], ["r/.."], ["r/.hidden"], [".r/a"],
+    ["/abs/a"], ["--force/a"], ["r/--x"], ["-x/a"], ["r\\a/b"], ["r/a\nb"], ["r/a\0b"], ["", "r/a"], ["r/"]]) {
+    const error = await errorOf(service.remove("w1:p1", keys));
+    assert.equal(error?.name, "InputValidationError", JSON.stringify(keys)?.slice(0, 40));
+  }
+  assert.equal((await errorOf(service.remove("w1:p1", ["r/a"], { force: "yes" })))?.name, "InputValidationError");
+});
+
+test("remove says why it cannot: not wbs, no remove command, or an answer that is not the contract", async (context) => {
+  const reason = async (promise) => (await errorOf(promise))?.reason;
+  assert.equal(await reason(new WbsService({ herdr: herdrRunning(["vim"]) }).remove("w1:p1", ["r/a"])), "not_wbs");
+  const { script: old } = await fakeScript(context, printing(LIST));
+  assert.equal(await reason(new WbsService({ herdr: herdrRunning(["node", old]) }).remove("w1:p1", ["r/a"])), "wbs_no_remove");
+  for (const out of ["not json", "{}", '{"removed":[1],"refused":[]}', '{"removed":[],"refused":"x"}']) {
+    const { script } = await fakeScript(context, `const a = process.argv[2];
+if (a === "--help") process.stdout.write("remove"); else if (a === "list") process.stdout.write('[{"key":"r/a"}]'); else process.stdout.write(${JSON.stringify(out)});`);
+    assert.equal(await reason(new WbsService({ herdr: herdrRunning(["node", script]) }).remove("w1:p1", ["r/a"])), "wbs_failed", out);
+  }
+});
+
+test("remove drops the list a poll shared before it, so the next list is read anew", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  let lists = 0;
+  const service = new WbsService({ herdr: herdrRunning(["node", script]), run: async (file, args, options) => {
+    if (args[1] === "list") { lists += 1; await new Promise((resolve) => setTimeout(resolve, 30)); }
+    return runFileFor(file, args, options);
+  } });
+  const before = service.list("w1:p1");
+  await service.remove("w1:p1", ["r/a"]);
+  const after = service.list("w1:p1");
+  await Promise.all([before, after]);
+  assert.equal(lists, 3, "one for the remove's own check, the early poll, and a fresh one after the remove");
+});
+
+test("POST /api/panes/:id/wbs/remove needs the token, passes the keys on, and answers { removed, refused }", async (context) => {
+  const { script } = await fakeScript(context, REMOVING);
+  const herdr = {
+    async snapshot() { return { workspaces: [], tabs: [], panes: [], agents: [] }; },
+    async paneProcessInfo(paneId) {
+      return { process_info: { foreground_processes: paneId === "w1:p1" ? [{ pid: 9, argv: ["node", script] }] : [{ pid: 8, argv: ["bash"] }] } };
+    },
+  };
+  const app = createHerdrHttpServer({ herdr, csrfToken: "csrf", logger: { error() {}, info() {} } });
+  app.server.listen(0, "127.0.0.1");
+  await once(app.server, "listening");
+  context.after(() => new Promise((resolve) => app.server.close(resolve)));
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  const url = (id) => `${origin}/api/panes/${encodeURIComponent(id)}/wbs/remove`;
+  const post = (id, body, headers = { "X-Herdr-Csrf": "csrf" }) => fetch(url(id), {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+  });
+
+  const listed = await (await fetch(`${origin}/api/panes/${encodeURIComponent("w1:p1")}/wbs`)).json();
+  assert.equal(listed.canRemove, true);
+
+  assert.equal((await post("w1:p1", { keys: ["r/a"] }, {})).status, 403, "no token");
+  assert.equal((await post("w1:p1", { keys: ["r/a"] }, { "X-Herdr-Csrf": "csrf", Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" })).status, 403);
+  const ok = await post("w1:p1", { keys: ["r/a", "r/b"] });
+  assert.equal(ok.status, 200);
+  const answer = await ok.json();
+  assert.deepEqual(answer.removed.map((item) => item.key), ["r/a"]);
+  assert.deepEqual(answer.refused, [{ key: "r/b", reason: "in_progress" }]);
+  assert.deepEqual((await (await post("w1:p1", { keys: ["r/b"], force: true })).json()).refused, []);
+  const bad = await post("w1:p1", { keys: ["../x"] });
+  assert.equal(bad.status, 400);
+  const no = await post("w1:p2", { keys: ["r/a"] });
+  assert.equal(no.status, 404);
+  assert.equal((await no.json()).error.details.reason, "not_wbs");
 });
