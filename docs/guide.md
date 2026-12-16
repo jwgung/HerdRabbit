@@ -886,6 +886,7 @@ Close every tab or installed PWA window and reopen it. If necessary, clear site 
 - Adding or removing a Passkey from the browser asks for the password again, so a stolen session cannot plant a sign-in that outlives it. Removing one signs every other session out.
 - After five wrong passwords, password checks lock for 1 s, then twice as long after each further mistake, up to 15 minutes. Sign-in and the recheck count apart, so guesses at the sign-in screen cannot stop a signed-in owner from removing a lost device's passkey. A right password resets the count, Passkey sign-in keeps working while it is locked, and only one password is checked at a time -- a guess sent while another is being checked is refused.
 - Herdr commands use shell-free `execFile` argument arrays.
+- Deleting WBS records accepts only Task keys that are in the list, runs `plan-status remove` without a shell, and deletes nothing outside plan-status's central store (the command checks that).
 - Session, workspace, tab, pane, label, input length, output row count, and command duration are validated and bounded.
 - The browser cannot invent a Herdr persistent session; only recently discovered running sessions are accepted.
 - Destructive close APIs require an explicit confirmation value.

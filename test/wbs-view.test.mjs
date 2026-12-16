@@ -573,11 +573,11 @@ test("the renderers have delete buttons only when asked, and a card's is beside 
   assert.match(buttons(gantt)[1].getAttribute("aria-label"), /^Delete record of Task 1/u);
 });
 
-function removableView({ compact = false, canRemove = true, sure = true, postJson } = {}) {
+function removableView({ compact = false, canRemove = true, sure = true, postJson, list = LIST } = {}) {
   const document = fakeDocument();
   const posted = [];
   const asked = [];
-  let tasks = LIST;
+  let tasks = list;
   const view = createWbsView({
     paneId: "w1:p1", document, compact: () => compact, now: () => NOW,
     fetchJson: async () => ({ tasks, canRemove }),
@@ -586,7 +586,7 @@ function removableView({ compact = false, canRemove = true, sure = true, postJso
       tasks = tasks.filter((task) => !body.keys.includes(task.key));
       return { removed: body.keys.map((key) => ({ key, lifecycle: "" })), refused: [] };
     }),
-    confirm: (text) => { asked.push(text); return sure; },
+    confirm: (text) => { asked.push(text); return typeof sure === "function" ? sure(asked.length) : sure; },
     timers: { setInterval: () => 1, clearInterval() {} },
   });
   return { view, posted, asked, document };
@@ -612,13 +612,14 @@ test("a Story's delete counts its Tasks, warns about Tasks in progress and sends
   await settle();
   press(view.root, removeButton(view.root, { story: "Story B: 수집 성능 측정" }));
   await settle();
-  assert.deepEqual(asked, ["Delete the records of 1 Task in Story Story B: 수집 성능 측정?\n\nIncludes 1 Task in progress."]);
+  assert.deepEqual(asked, ["Delete the records of 1 Task in Story Story B: 수집 성능 측정?", "Includes 1 Task in progress. Delete it anyway?"]);
   assert.deepEqual(posted[0].body, { keys: ["demo-repo/task-9"], force: true });
   press(view.root, removeButton(view.root, { story: "Story A: 데이터 API 전환" }));
   await settle();
-  assert.match(asked[1], /^Delete the records of 7 Tasks in Story Story A/u);
-  assert.match(asked[1], /Includes 7 Tasks in progress\.$/u);
+  assert.match(asked[2], /^Delete the records of 7 Tasks in Story Story A/u);
+  assert.equal(asked[3], "Includes 7 Tasks in progress. Delete them anyway?");
   assert.equal(posted[1].body.keys.length, 7);
+  assert.equal(posted[1].body.force, true);
 });
 
 test("a declined confirmation sends nothing; a view whose server cannot remove has no buttons", async () => {
@@ -660,4 +661,47 @@ test("what the script refused, and a failed request, are said in the status line
   press(failing.view.root, removeButton(failing.view.root, { key: "demo-repo/task-1" }));
   await settle();
   assert.equal(all(failing.view.root, "wbs-status")[0].textContent, "This wbs cannot delete records yet.");
+});
+
+test("Tasks in progress are asked about a second time, and only a yes to that sends force", async () => {
+  // no second question without one in progress, and no force
+  const finished = removableView();
+  finished.view.show();
+  await settle();
+  press(finished.view.root, removeButton(finished.view.root, { key: "demo-repo/task-1" }));
+  await settle();
+  assert.equal(finished.asked.length, 1);
+  assert.equal(finished.posted[0].body.force, false);
+
+  // a no to the second question deletes nothing
+  const backedOut = removableView({ sure: (count) => count < 2 });
+  backedOut.view.show();
+  await settle();
+  press(backedOut.view.root, removeButton(backedOut.view.root, { key: "demo-repo/task-2" }));
+  await settle();
+  assert.equal(backedOut.asked.length, 2);
+  assert.deepEqual(backedOut.posted, []);
+
+  // a no to the first one does not reach the second
+  const declined = removableView({ sure: false });
+  declined.view.show();
+  await settle();
+  press(declined.view.root, removeButton(declined.view.root, { key: "demo-repo/task-2" }));
+  await settle();
+  assert.equal(declined.asked.length, 1);
+});
+
+test("in progress is the record's own lifecycle, as the script says it", async () => {
+  const list = LIST.slice(0, 3).map((task, index) => ({ ...task, lifecycle: ["종료", "진행", "in-progress"][index], story: null }));
+  const { view, posted, asked } = removableView({ list });
+  view.show();
+  await settle();
+  press(view.root, removeButton(view.root, { key: list[2].key }));
+  await settle();
+  assert.equal(asked.length, 1, "another word is not in progress");
+  assert.equal(posted[0].body.force, false);
+  press(view.root, removeButton(view.root, { key: list[1].key }));
+  await settle();
+  assert.equal(asked.length, 3);
+  assert.equal(posted[1].body.force, true);
 });

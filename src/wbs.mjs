@@ -22,6 +22,8 @@ const REMOVE_TIMEOUT_MS = 30_000;
 const MAX_REMOVE_KEYS = 200;
 // A script without `remove` is asked again after this long (it may be updated).
 const NO_REMOVE_RECHECK_MS = 60_000;
+// `remove` as a line of --help's command list (`  remove [--force] <key>...`), not the word in prose.
+const HELP_REMOVE = /^[ \t]+remove \[/mu;
 // A Task's key: `<repository>/<worktree name>`, one slash, neither part
 // starting with "." (so never ".." either), and not an option ("-").
 const TASK_KEY = /^(?![-.])[^/\\\0\r\n]+\/(?![-.])[^/\\\0\r\n]+$/u;
@@ -137,12 +139,9 @@ export class WbsService {
     if (known && (known.supported || Date.now() - known.at < NO_REMOVE_RECHECK_MS)) return known.supported;
     let supported = false;
     try {
-      const help = await this.run(this.nodePath, [script, "--help"], {
-        encoding: "utf8", timeout: this.timeoutMs, maxBuffer: this.maxBytes, windowsHide: true, env: { ...process.env, NO_COLOR: "1" },
-      });
-      supported = /\bremove\b/u.test(String(help));
+      supported = HELP_REMOVE.test(String(await this.#exec([script, "--help"], this.timeoutMs)));
     } catch (error) {
-      supported = /\bremove\b/u.test(String(error?.stdout ?? ""));
+      supported = HELP_REMOVE.test(String(error?.stdout ?? ""));
     }
     this.#removeSupport.set(script, { supported, at: Date.now() });
     return supported;
@@ -185,9 +184,7 @@ export class WbsService {
   async #readRemoval(args) {
     let stdout;
     try {
-      stdout = await this.run(this.nodePath, args, {
-        encoding: "utf8", timeout: this.removeTimeoutMs, maxBuffer: this.maxBytes, windowsHide: true, env: { ...process.env, NO_COLOR: "1" },
-      });
+      stdout = await this.#exec(args, this.removeTimeoutMs);
     } catch (error) {
       stdout = error?.stdout;
     }
@@ -219,16 +216,21 @@ export class WbsService {
     }
   }
 
+  // One run of the script under node: its stdout (a failed run's error keeps it as `stdout`).
+  #exec(args, timeout) {
+    return this.run(this.nodePath, args, {
+      encoding: "utf8",
+      timeout,
+      maxBuffer: this.maxBytes,
+      windowsHide: true,
+      env: { ...process.env, NO_COLOR: "1" },
+    });
+  }
+
   async #read(args) {
     let stdout;
     try {
-      stdout = await this.run(this.nodePath, args, {
-        encoding: "utf8",
-        timeout: this.timeoutMs,
-        maxBuffer: this.maxBytes,
-        windowsHide: true,
-        env: { ...process.env, NO_COLOR: "1" },
-      });
+      stdout = await this.#exec(args, this.timeoutMs);
     } catch {
       throw unavailable("wbs_failed");
     }

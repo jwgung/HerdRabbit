@@ -22,6 +22,8 @@ export const WBS_REFRESH_MS = 5_000;
 // Drawn again at least this often with unchanged data, so "now" moves on.
 const REDRAW_MS = 60_000;
 const NO_STORY = "No story";
+// A Task's `lifecycle` in progress, as plan-status's list prints it.
+const IN_PROGRESS = "\u{C9C4}\u{D589}"; // the source keeps to English text; this is the Korean word for "in progress"
 // How long what a delete left undeleted stays in the status line.
 const NOTICE_MS = 20_000;
 const REFUSED_TEXT = { in_progress: "in progress", not_found: "not found" };
@@ -788,28 +790,34 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
     else if (action === "plan") open({ kind: "plan", key }, target);
     else if (action === "task") open({ kind: "task", key }, target);
     else if (action === "step") open({ kind: "step", key, step }, target);
-    else if (action === "remove" && key !== undefined) {
-      const task = findTask(key);
-      if (task) void removeRecords(taskTitle(task), [task], { story: false });
-    } else if (action === "remove") {
-      const group = findStory(story ?? "");
-      if (group) void removeRecords(group.story ?? NO_STORY, group.tasks, { story: true });
-    }
+    else if (action === "remove") removeClicked(key, story);
     else if (action === "close") { side = []; draw(); }
     else if (action === "back" && compact()) { screens = screens.slice(0, -1); moved(); }
     else if (action === "back") { side = side.slice(0, -1); draw(); }
   });
 
-  // Deletes the records of `group`'s Tasks (a Task alone, or a Story's) after a
-  // confirmation; a Task in progress among them is said in it and sent with force.
+  // A delete button pressed: a Task's (`key`) or a Story's (`story`).
+  function removeClicked(key, story) {
+    if (key !== undefined) {
+      const task = findTask(key);
+      if (task) void removeRecords(taskTitle(task), [task], { story: false });
+      return;
+    }
+    const group = findStory(story ?? "");
+    if (group) void removeRecords(group.story ?? NO_STORY, group.tasks, { story: true });
+  }
+
+  // Deletes the records of `list` (a Task alone, or a Story's Tasks) after a
+  // confirmation. Tasks in progress (the record's own `lifecycle`, as the
+  // script judges it) are asked about once more, and only that answer sends force.
   async function removeRecords(name, list, { story }) {
     if (removing || !canRemove || typeof postJson !== "function" || !list.length) return;
-    const running = list.filter((task) => isActiveTask(task)).length;
+    const running = list.filter((task) => task.lifecycle === IN_PROGRESS).length;
     const question = story
       ? `Delete the records of ${list.length} Task${list.length === 1 ? "" : "s"} in Story ${name}?`
       : `Delete the record of ${name}?`;
-    const warning = running ? `\n\nIncludes ${running} Task${running === 1 ? "" : "s"} in progress.` : "";
-    if (!confirm(`${question}${warning}`)) return;
+    if (!confirm(question)) return;
+    if (running && !confirm(`Includes ${running} Task${running === 1 ? "" : "s"} in progress. Delete ${running === 1 ? "it" : "them"} anyway?`)) return;
     removing = true;
     try {
       const answer = await postJson(`/api/panes/${encodeURIComponent(paneId)}/wbs/remove`, { keys: list.map((task) => task.key), force: running > 0 });

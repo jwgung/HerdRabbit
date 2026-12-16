@@ -201,6 +201,9 @@ test("list says whether the script has remove, from its --help, asked once", asy
   assert.equal(calls.filter((args) => args[0] === "--help").length, 1);
   const { script: old } = await fakeScript(context, printing(LIST));
   assert.equal((await new WbsService({ herdr: herdrRunning(["node", old]) }).list("w1:p1")).canRemove, false);
+  // the word in prose, or in another command's line, is not the command's own line
+  const { script: prose } = await fakeScript(context, 'if (process.argv[2] === "list") process.stdout.write("[]"); else process.stdout.write("Commands\\n  list [--json]\\n  prune [--days N] (does not remove records; remove [x] later)\\nremove [x]\\n");');
+  assert.equal((await new WbsService({ herdr: herdrRunning(["node", prose]) }).list("w1:p1")).canRemove, false);
 });
 
 test("remove runs the script's remove without a shell, with force and store, and gives its answer even when it exits 1", async (context) => {
@@ -239,7 +242,7 @@ test("remove says why it cannot: not wbs, no remove command, or an answer that i
   assert.equal(await reason(new WbsService({ herdr: herdrRunning(["node", old]) }).remove("w1:p1", ["r/a"])), "wbs_no_remove");
   for (const out of ["not json", "{}", '{"removed":[1],"refused":[]}', '{"removed":[],"refused":"x"}']) {
     const { script } = await fakeScript(context, `const a = process.argv[2];
-if (a === "--help") process.stdout.write("remove"); else if (a === "list") process.stdout.write('[{"key":"r/a"}]'); else process.stdout.write(${JSON.stringify(out)});`);
+if (a === "--help") process.stdout.write("Commands\\n  remove [--force] <key>...\\n"); else if (a === "list") process.stdout.write('[{"key":"r/a"}]'); else process.stdout.write(${JSON.stringify(out)});`);
     assert.equal(await reason(new WbsService({ herdr: herdrRunning(["node", script]) }).remove("w1:p1", ["r/a"])), "wbs_failed", out);
   }
 });
