@@ -5,7 +5,9 @@
 // pane in a kept split opens that split; a pane dropped into a new split
 // leaves its old one, which goes when one tile is left; the lowest free
 // number is reused; a reload keeps them; another window of the browser
-// follows a split closed here without reloading; and a ninth is refused.
+// follows a split closed here without reloading; a new window, or an app the
+// system closed (no session storage), opens the split last shown as it was
+// left, on a wide screen and a phone; and a ninth is refused.
 // Herdr is asked nothing throughout.
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -202,6 +204,71 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+  // A window with nothing in its session storage (a new window, or an app the
+  // system closed and opened again) opens the split last shown, as it was
+  // left: on screen on its last focused tile, or a pane alone with Back to
+  // split view. On a phone it is the split's tabs. A last split no longer kept
+  // is passed over.
+  for (const phone of [false, true]) {
+    for (const shown of [true, false]) {
+      const context = await browser.newContext({ serviceWorkers: "block", colorScheme: "dark",
+        ...(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 1100 } }) });
+      await context.addInitScript((wasShown) => {
+        if (localStorage.getItem("herdrbridge-view-splits")) return;
+        localStorage.setItem("herdrbridge-view-splits", JSON.stringify({ splits: [
+          { id: 1, tree: { dir: "right", first: "w1:p1", second: "w2:p1", ratio: 0.5 }, focus: "w2:p1" }] }));
+        localStorage.setItem("herdrbridge-view-split-last-open", JSON.stringify({ id: 1, shown: wasShown }));
+        // The pane last selected: a pane alone, not a tile.
+        localStorage.setItem("herdrbridge-selected-pane", "w1:p7");
+      }, shown);
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const where = `${phone ? "phone" : "wide screen"}, ${shown ? "on screen" : "left for a pane alone"}`;
+      await page.goto(`${url}/`);
+      if (shown && !phone) {
+        await tilesAre(page, ["w1:p1", "w2:p1"], `the split last shown is on screen (${where})`);
+        await page.waitForFunction(() => document.querySelector('.pane-grid.is-view .pane-grid-cell[data-pane-id="w2:p1"]')?.classList.contains("is-focused"), null, { timeout: 5000 });
+      } else if (shown) {
+        await page.waitForFunction(() => document.querySelector("#pane-tabs")?.hidden === false, null, { timeout: 5000 }).catch(() => {});
+        assert.deepEqual(await page.evaluate(() => (document.querySelector("#pane-tabs")?.hidden === false
+          ? [...document.querySelectorAll("#pane-tabs [data-pane-id]")].map((node) => node.dataset.paneId) : null)),
+        ["w1:p1", "w2:p1"], `the split last shown is on screen as its tabs (${where})`);
+        assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-selected-pane")), "w2:p1", "on its last focused tile");
+      } else {
+        // A phone's header has it in its More menu: offered all the same.
+        await page.waitForFunction(() => document.querySelector("#view-back")?.hidden === false, null, { timeout: 5000 });
+        if (!phone) assert.equal(await page.locator("#view-back").isVisible(), true, `Back to split view (${where})`);
+        assert.deepEqual(await tileIds(page), [], `no tiles (${where})`);
+        assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-selected-pane")), "w1:p7", "the pane last selected, alone");
+        await page.evaluate(() => document.querySelector("#view-back").click());
+        if (phone) {
+          await page.waitForFunction(() => document.querySelector("#pane-tabs")?.hidden === false
+            && [...document.querySelectorAll("#pane-tabs [data-pane-id]")].map((node) => node.dataset.paneId).join() === "w1:p1,w2:p1", null, { timeout: 5000 });
+        } else await tilesAre(page, ["w1:p1", "w2:p1"], `Back to split view returns to it (${where})`);
+      }
+      assert.deepEqual(errors, [], where);
+      await context.close();
+    }
+  }
+  {
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 1100 }, colorScheme: "dark" });
+    await context.addInitScript(() => {
+      if (localStorage.getItem("herdrbridge-view-splits")) return;
+      localStorage.setItem("herdrbridge-view-splits", JSON.stringify({ splits: [
+        { id: 1, tree: { dir: "right", first: "w1:p1", second: "w2:p1", ratio: 0.5 }, focus: "w2:p1" }] }));
+      localStorage.setItem("herdrbridge-view-split-last-open", JSON.stringify({ id: 4, shown: true }));
+      localStorage.setItem("herdrbridge-selected-pane", "w1:p7");
+    });
+    const page = await context.newPage();
+    await page.goto(`${url}/`);
+    await page.locator("#terminal-xterm .xterm").waitFor({ state: "visible" });
+    await page.waitForTimeout(300);
+    assert.deepEqual(await tileIds(page), [], "a last split no longer kept is passed over");
+    assert.equal(await page.locator("#view-back").isVisible(), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-view-split-last-open")), null, "and dropped");
+    await context.close();
+  }
   // Eight splits kept: a ninth is refused and said; nothing else changes.
   {
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 1100 }, colorScheme: "dark" });
@@ -228,7 +295,7 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log("View splits (several kept: new split keeps the others, marks numbered and filled on screen, a row opens its split, a pane leaves its old split, lowest number reused, reload, another window follows, ninth refused; Herdr untouched): passed");
+  console.log("View splits (several kept: new split keeps the others, marks numbered and filled on screen, a row opens its split, a pane leaves its old split, lowest number reused, reload, another window follows, a new window or restarted app opens the last split as left on a wide screen and a phone, ninth refused; Herdr untouched): passed");
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

@@ -285,7 +285,7 @@ export function createPaneViews(deps) {
 
   // Keeps `tree` (null: no view split) and whether it is on screen, here, in
   // the browser's list under this split's number and in this window's session
-  // storage. The tiles always share their rows and columns evenly: a tile
+  // storage, and as the browser's last split shown. The tiles always share their rows and columns evenly: a tile
   // added, taken out or moved evens them out, so there is nothing to even by
   // hand. A change the sidebar's split marks show redraws the sidebar.
   function setViewSplit(tree, shown = viewSplit.shown) {
@@ -298,13 +298,15 @@ export function createPaneViews(deps) {
     if (tree && viewSplit.id == null) viewSplit.id = nextSplitId(viewSplits.list);
     if (viewSplit.id != null) viewSplits.list = putSplit(viewSplits.list, viewSplit.id, tree, viewSplit.focus);
     if (!tree) viewSplit.id = null;
-    saveViewSplits();
+    saveViewSplits(true);
     if (splitMarksKey() !== marksBefore) renderNavigation();
   }
 
-  function saveViewSplits() {
+  // `last`: this window's split changed, so it is the browser's last one too
+  // (loadViewSplits), what a new window or a restarted app opens with.
+  function saveViewSplits(last = false) {
     writeViewSplits(viewSplitsStorage, viewSplits.list);
-    writeOpenSplit(viewSplitStorage, viewSplit);
+    writeOpenSplit(viewSplitStorage, viewSplit, last ? viewSplitsStorage : null);
   }
 
   // What the sidebar's split marks show: each split's number and tiles, and
