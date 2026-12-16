@@ -17,6 +17,9 @@ import {
 
 // How often the view on screen asks again.
 export const WBS_REFRESH_MS = 5_000;
+// How many not_wbs answers in a row a WBS on screen outlasts; the next one
+// says the pane has no WBS.
+export const WBS_NOT_WBS_TOLERATED = 2;
 // Drawn again at least this often with unchanged data, so "now" moves on.
 const REDRAW_MS = 60_000;
 const NO_STORY = "No story";
@@ -554,6 +557,9 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
 
   let tasks = null;
   let loaded = "";
+  // not_wbs answers in a row since the last list: herdr now and then cannot
+  // tell what a pane runs, so a WBS already on screen stays for a few.
+  let notWbsInRow = 0;
   let error = null;
   let visible = false;
   let timer = null;
@@ -773,10 +779,12 @@ export function createWbsView({ paneId, document = globalThis.document, fetchJso
       tasks = next;
       loaded = text;
       error = null;
+      notWbsInRow = 0;
       onAvailability({ available: true });
       if (visible && (changed || now() - drawnAt >= REDRAW_MS)) draw();
     } catch (failure) {
       const reason = failure?.details?.reason ?? (failure?.code === "wbs_unavailable" ? "not_wbs" : null);
+      if (reason === "not_wbs" && tasks !== null && ++notWbsInRow <= WBS_NOT_WBS_TOLERATED) return;
       if (reason === "not_wbs" || reason === "wbs_missing" || tasks === null) {
         onAvailability({ available: false, reason: reason ?? "wbs_failed" });
         return;
