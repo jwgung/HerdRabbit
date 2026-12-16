@@ -1,27 +1,27 @@
-import { browserSessionStorage, browserStorage } from "./app/dom.js?v=1.4.76";
-import { enhanceSelects } from "./app/select-popover.js?v=1.4.76";
-import { attachSidebarSwipe } from "./app/sidebar-swipe.js?v=1.4.76";
-import { createSnapshotModel } from "./app/snapshot.js?v=1.4.76";
-import { createNotifications } from "./app/notifications.js?v=1.4.76";
-import { createSettings } from "./app/settings.js?v=1.4.76";
-import { createComposer } from "./app/composer.js?v=1.4.76";
-import { createSidebarRows } from "./app/sidebar-rows.js?v=1.4.76";
-import { createHeaderMore } from "./app/header-more.js?v=1.4.76";
-import { createAccountDialogs } from "./app/account-dialogs.js?v=1.4.76";
-import { createAiAccounts } from "./app/ai-accounts.js?v=1.4.76";
-import { createNavigation } from "./app/navigation.js?v=1.4.76";
-import { createSelection } from "./app/selection.js?v=1.4.76";
-import { createPaneViews } from "./app/pane-views.js?v=1.4.76";
-import { createTerminalStatus } from "./app/terminal-status.js?v=1.4.76";
-import { createChatPanel, inTerminal } from "./app/chat-lens.js?v=1.4.76";
-import { createKeyBar } from "./app/key-bar.js?v=1.4.76";
-import { createKeyBarEditor } from "./app/key-bar-editor.js?v=1.4.76";
-import { createProjectDialog } from "./app/project-dialog.js?v=1.4.76";
-import { createSessionDialog } from "./app/session-dialog.js?v=1.4.76";
-import { createWorktreeDialogs } from "./app/worktree-dialogs.js?v=1.4.76";
-import { createFiles } from "./app/files.js?v=1.4.76";
-import { createConnectPc } from "./app/connect-pc.js?v=1.4.76";
-import { createApiClient, paneApi } from "./api-client.js?v=1.4.76";
+import { browserSessionStorage, browserStorage } from "./app/dom.js?v=1.4.77";
+import { enhanceSelects } from "./app/select-popover.js?v=1.4.77";
+import { attachSidebarSwipe } from "./app/sidebar-swipe.js?v=1.4.77";
+import { createSnapshotModel } from "./app/snapshot.js?v=1.4.77";
+import { createNotifications } from "./app/notifications.js?v=1.4.77";
+import { createSettings } from "./app/settings.js?v=1.4.77";
+import { createComposer } from "./app/composer.js?v=1.4.77";
+import { createSidebarRows } from "./app/sidebar-rows.js?v=1.4.77";
+import { createHeaderMore } from "./app/header-more.js?v=1.4.77";
+import { createAccountDialogs } from "./app/account-dialogs.js?v=1.4.77";
+import { createAiAccounts } from "./app/ai-accounts.js?v=1.4.77";
+import { createNavigation } from "./app/navigation.js?v=1.4.77";
+import { createSelection } from "./app/selection.js?v=1.4.77";
+import { createPaneViews } from "./app/pane-views.js?v=1.4.77";
+import { createTerminalStatus } from "./app/terminal-status.js?v=1.4.77";
+import { createChatPanel, inTerminal } from "./app/chat-lens.js?v=1.4.77";
+import { createKeyBar } from "./app/key-bar.js?v=1.4.77";
+import { createKeyBarEditor } from "./app/key-bar-editor.js?v=1.4.77";
+import { createProjectDialog } from "./app/project-dialog.js?v=1.4.77";
+import { createSessionDialog } from "./app/session-dialog.js?v=1.4.77";
+import { createWorktreeDialogs } from "./app/worktree-dialogs.js?v=1.4.77";
+import { createFiles } from "./app/files.js?v=1.4.77";
+import { createConnectPc } from "./app/connect-pc.js?v=1.4.77";
+import { createApiClient, paneApi } from "./api-client.js?v=1.4.77";
 import {
   detectTouchInput,
   paneServerId,
@@ -31,65 +31,65 @@ import {
   paneShortcutTarget,
   sidebarPresentation,
   serverConnectionState,
-} from "./ui-model.js?v=1.4.76";
+} from "./ui-model.js?v=1.4.77";
 import {
   readFileServer,
   readNavigatorTab,
-} from "./browse-preference.js?v=1.4.76";
-import { terminalConnection } from "./terminal-connection.js?v=1.4.76";
-import { createAttachedTerminal } from "./xterm-terminal.js?v=1.4.76";
+} from "./browse-preference.js?v=1.4.77";
+import { terminalConnection } from "./terminal-connection.js?v=1.4.77";
+import { createAttachedTerminal } from "./xterm-terminal.js?v=1.4.77";
 import {
   adjustedChatFontSize,
-} from "./chat-font-preference.js?v=1.4.76";
-import { chatAgent } from "./lens-preference.js?v=1.4.76";
-import * as xterm from "./vendor/xterm.mjs?v=1.4.76";
+} from "./chat-font-preference.js?v=1.4.77";
+import { chatAgent } from "./lens-preference.js?v=1.4.77";
+import * as xterm from "./vendor/xterm.mjs?v=1.4.77";
 import {
   readPanePreference,
-} from "./pane-preference.js?v=1.4.76";
+} from "./pane-preference.js?v=1.4.77";
 import {
   readCollapsedGroupIds,
   readCollapsedWorkspaceIds,
   readExpandedSplitTabIds,
-} from "./workspace-preference.js?v=1.4.76";
+} from "./workspace-preference.js?v=1.4.77";
 import {
   adjustedTerminalFontSize,
   readTerminalFontSize,
   readTerminalRenderer,
   writeTerminalFontSize,
-} from "./terminal-preference.js?v=1.4.76";
+} from "./terminal-preference.js?v=1.4.77";
 import {
   readAcknowledgedCompletions,
-} from "./completion-preference.js?v=1.4.76";
+} from "./completion-preference.js?v=1.4.77";
 import {
   looksLikePhysicalKey,
   readEnterKeyMode,
-} from "./enter-key-preference.js?v=1.4.76";
+} from "./enter-key-preference.js?v=1.4.77";
 import {
   attachSidebarDrag,
   movedTabSnapshot,
   movedWorkspaceSnapshot,
   tabMoveRequest,
   workspaceMoveRequest,
-} from "./sidebar-drag.js?v=1.4.76";
+} from "./sidebar-drag.js?v=1.4.77";
 import {
   loadViewSplits,
   tiles as viewTiles,
-} from "./view-split.js?v=1.4.76";
+} from "./view-split.js?v=1.4.77";
 import {
   readInputHistories,
-} from "./input-history-preference.js?v=1.4.76";
-import { atFilesSource } from "./composer-at-files.js?v=1.4.76";
-import { createComposerPopup } from "./composer-popup.js?v=1.4.76";
-import { slashCommandsSource } from "./composer-slash.js?v=1.4.76";
-import { createComposerDrafts, draftScreenIsSecret, draftScreenShowsPrompt } from "./composer-draft-preference.js?v=1.4.76";
+} from "./input-history-preference.js?v=1.4.77";
+import { atFilesSource } from "./composer-at-files.js?v=1.4.77";
+import { createComposerPopup } from "./composer-popup.js?v=1.4.77";
+import { slashCommandsSource } from "./composer-slash.js?v=1.4.77";
+import { createComposerDrafts, draftScreenIsSecret, draftScreenShowsPrompt } from "./composer-draft-preference.js?v=1.4.77";
 import {
   readKeyBarItems,
-} from "./key-bar-preference.js?v=1.4.76";
+} from "./key-bar-preference.js?v=1.4.77";
 import {
   clearLaunchToken,
   readLaunchToken,
   writeLaunchToken,
-} from "./launch-session.js?v=1.4.76";
+} from "./launch-session.js?v=1.4.77";
 
 let modifierPaneId = null;
 // The selected pane's agent and status, for the Chat lens's Stop button.

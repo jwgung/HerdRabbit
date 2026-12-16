@@ -1,6 +1,6 @@
-import { createElement, createIcon, placeFloatingMenu, workspaceActionButton } from "./dom.js?v=1.4.76";
-import { agentMark } from "./agent-icons.js?v=1.4.76";
-import { idOf } from "./snapshot.js?v=1.4.76";
+import { createElement, createIcon, placeFloatingMenu, workspaceActionButton } from "./dom.js?v=1.4.77";
+import { agentMark } from "./agent-icons.js?v=1.4.77";
+import { idOf } from "./snapshot.js?v=1.4.77";
 import {
   agentStatusIcon,
   agentStatusLabel,
@@ -10,9 +10,9 @@ import {
   paneDisplayTitle,
   paneRowLine,
   paneSubtitle,
-} from "../ui-model.js?v=1.4.76";
-import { writeCollapsedGroupIds, writeCollapsedWorkspaceIds } from "../workspace-preference.js?v=1.4.76";
-import { tiles as viewTiles } from "../view-split.js?v=1.4.76";
+} from "../ui-model.js?v=1.4.77";
+import { writeCollapsedGroupIds, writeCollapsedWorkspaceIds } from "../workspace-preference.js?v=1.4.77";
+import { tiles as viewTiles } from "../view-split.js?v=1.4.77";
 
 // The sidebar's rows and what they open: the ⋯ action menus (also used by
 // AI accounts and Files), a project's heading with its collapse

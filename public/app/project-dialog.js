@@ -1,7 +1,7 @@
-import { createElement } from "./dom.js?v=1.4.76";
-import { idOf } from "./snapshot.js?v=1.4.76";
-import { createAgentPicker } from "./agent-picker.js?v=1.4.76";
-import { createFolderField } from "./folder-field.js?v=1.4.76";
+import { createElement } from "./dom.js?v=1.4.77";
+import { idOf } from "./snapshot.js?v=1.4.77";
+import { createAgentPicker } from "./agent-picker.js?v=1.4.77";
+import { createFolderField } from "./folder-field.js?v=1.4.77";
 
 // A new workspace in a Herdr session (`herdrSessionId`, or the default when
 // null), with a shell or an installed agent started in its first pane, in
