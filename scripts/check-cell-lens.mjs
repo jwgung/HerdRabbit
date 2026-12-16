@@ -441,7 +441,48 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
-  console.log("cell lens check passed");
+  // --- a tablet: touch screen, wide enough for the desktop layout --------------
+  // A tap on a Chat tile or on the single chat leaves the on-screen keyboard
+  // down until the page has seen a physical key; then a tap focuses the composer.
+  for (const single of [false, true]) {
+    herdr = world();
+    await writeTranscripts();
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1024, height: 768 }, hasTouch: true, colorScheme: "dark" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    if (!single) {
+      await page.addInitScript(() => {
+        if (sessionStorage.getItem("herdrbridge-view-split-open")) return;
+        sessionStorage.setItem("herdrbridge-view-split", JSON.stringify({ tree: { dir: "right", first: "w1:p9", second: "w2:p1", ratio: 0.5 }, shown: true, focus: "w1:p9" }));
+      });
+    }
+    await page.addInitScript(() => localStorage.setItem("herdrbridge-pane-lens", JSON.stringify({ "w1:p9": "chat" })));
+    await page.goto(`${url}/?pane=${encodeURIComponent("w1:p9")}`);
+    const chat = single ? page.locator('#chat-host .chat-pane[data-pane-id="w1:p9"]') : page.locator('.pane-grid.is-view .pane-grid-cell[data-pane-id="w1:p9"] .chat-pane');
+    const words = chat.locator(".chat-turn-agent p").last();
+    await words.waitFor({ state: "visible" });
+    await page.waitForTimeout(500);
+    const composerFocused = () => page.evaluate(() => document.activeElement?.id === "terminal-input");
+    const tap = async () => {
+      await words.evaluate((node) => node.scrollIntoView({ block: "center" }));
+      const box = await words.boundingBox();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + Math.min(box.height / 2, 12));
+      await page.waitForTimeout(300);
+    };
+    const what = single ? "the single chat" : "a Chat tile";
+    await tap();
+    assert.equal(await composerFocused(), false, `a tap on ${what} of a touch screen leaves the on-screen keyboard down`);
+    // a physical key typed on the page (nothing focused, so no letter lands anywhere)
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("KeyA");
+    assert.equal(await page.locator("#terminal-input").inputValue(), "", "the key typed no letter into the composer");
+    await tap();
+    assert.equal(await composerFocused(), true, `a tap on ${what} focuses the composer once a physical key was typed`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+  console.log("cell lens check passed (incl. a touch screen's tap focusing the composer only after a physical key)");
 } finally {
   await browser.close();
   server.close();

@@ -78,7 +78,7 @@ export function createPaneViews(deps) {
     snapshotRecords, agentForPane, visibleStatusForPane, acknowledgePaneCompletion, completeNotificationRelay,
     selectedRecords, selectedRecordsFor, followMovedPaneState, refreshSnapshot, refreshTerminal,
     renderNavigation, renderPaneHeading, showTerminalMessage, resetInputHistoryNavigation, syncComposerDraft,
-    focusComposer, closeMobileSidebar, setFeedback, showLogin, syncSettings, applyTerminalFontSize,
+    focusComposer, focusComposerOnPress, closeMobileSidebar, setFeedback, showLogin, syncSettings, applyTerminalFontSize,
     isLinkableTerminalPath, openTerminalPath, sidebarActionMenu, paneButton, agentMark,
     createSession, openNewSession,
   } = deps;
@@ -217,7 +217,7 @@ export function createPaneViews(deps) {
     onUnzoom: (paneId) => void paneGridAction(paneId, "zoom", { mode: "toggle" }),
     onLens: (paneId, lens) => deps.chatLens?.setCellLens(paneId, lens),
     onCellLens: () => syncCellChats(),
-    onChatPress: () => focusComposer(),
+    onChatPress: () => focusComposerOnPress(),
     onRearrange: (drop) => void rearrangeGridPanes(drop),
     canRearrange: () => !state.mutationBusy,
     onAuthenticationRequired: () => showLogin(),
@@ -254,7 +254,7 @@ export function createPaneViews(deps) {
     onRearrange: (drop) => rearrangeViewTiles(drop),
     onLens: (paneId, lens) => deps.chatLens?.setCellLens(paneId, lens),
     onCellLens: () => syncCellChats(),
-    onChatPress: () => focusComposer(),
+    onChatPress: () => focusComposerOnPress(),
     onAuthenticationRequired: () => showLogin(),
     terminalOptions: {
       renderer: readTerminalRenderer(panePreferenceStorage),
