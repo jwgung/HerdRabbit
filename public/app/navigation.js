@@ -1,12 +1,12 @@
-import { clearedTabLabel, displayRecordLabel, displayTabLabel, navigationKey, navigationModel, openRenames, sidebarRedraw } from "../ui-model.js?v=1.4.81";
-import { writePanePreference } from "../pane-preference.js?v=1.4.81";
-import { writeAcknowledgedCompletions } from "../completion-preference.js?v=1.4.81";
-import { dropScope, followMovedPane } from "../sidebar-drag.js?v=1.4.81";
-import { renamePaneKeys } from "../pane-rename.js?v=1.4.81";
-import { renamePaneLenses } from "../lens-preference.js?v=1.4.81";
-import { writeInputHistories } from "../input-history-preference.js?v=1.4.81";
-import { array, createElement, createIcon } from "./dom.js?v=1.4.81";
-import { idOf } from "./snapshot.js?v=1.4.81";
+import { clearedTabLabel, displayRecordLabel, displayTabLabel, navigationKey, navigationModel, openRenames, sidebarRedraw } from "../ui-model.js?v=1.4.82";
+import { writePanePreference } from "../pane-preference.js?v=1.4.82";
+import { writeAcknowledgedCompletions } from "../completion-preference.js?v=1.4.82";
+import { dropScope, followMovedPane } from "../sidebar-drag.js?v=1.4.82";
+import { renamePaneKeys } from "../pane-rename.js?v=1.4.82";
+import { renamePaneLenses } from "../lens-preference.js?v=1.4.82";
+import { writeInputHistories } from "../input-history-preference.js?v=1.4.82";
+import { array, createElement, createIcon } from "./dom.js?v=1.4.82";
+import { idOf } from "./snapshot.js?v=1.4.82";
 
 // The sidebar's tree of machines, projects and sessions, its per-machine and
 // per-session menus, renaming a session, and moving a row with what the page
