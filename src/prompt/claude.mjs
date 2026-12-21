@@ -269,11 +269,13 @@ function parseClaudeSubmit(screen) {
 function claudePlanPath(after) {
   const hint = after.findIndex((line) => /ctrl\+g to edit\b/i.test(cleanLine(line)));
   if (hint < 0) return null;
-  let text = cleanLine(after[hint]).replace(/^.*?ctrl\+g to edit(?: in \S+)?\s*·?\s*/i, "");
+  // Claude Code 2.1.353 ends the hint in " · esc to cancel"
+  const bare = (line) => line.replace(/\s*·\s*esc to cancel$/i, "");
+  let text = bare(cleanLine(after[hint]).replace(/^.*?ctrl\+g to edit(?: in \S+)?\s*·?\s*/i, ""));
   for (let index = hint + 1; index < after.length && index <= hint + 4 && !/\.md$/i.test(text); index += 1) {
     const piece = cleanLine(after[index]);
     if (!piece) break;
-    text += piece;
+    text = bare(text + piece);
   }
   const match = text.match(/^([~/]\S*?\.md)$/u);
   // The screen is the pane's to draw: a path that climbs out of where it
@@ -281,9 +283,27 @@ function claudePlanPath(after) {
   return match && !match[1].split("/").includes("..") ? match[1] : null;
 }
 
+// The plan's question: "Claude has written up a plan and is ready to
+// execute. Would you like to proceed?", maybe wrapped, or since Claude Code
+// 2.1.353 "Would you like to proceed?" alone under a solid rule. That one is a
+// plan's only with "Ready to code?" above it or the plan's own hints under its
+// menu (a long plan scrolls its head off the screen).
+function claudePlanIndex(lines) {
+  const older = findLastIndex(lines, (_, index) => /Claude has written up a plan and is ready to execute\. Would you like to proceed\?/i.test(wrapped(lines, index)));
+  if (older >= 0) return older;
+  const index = findLastIndex(lines, (line) => /^Would you like to proceed\?$/i.test(cleanLine(line)));
+  if (index < 0) return -1;
+  let above = index - 1;
+  while (above >= 0 && !cleanLine(lines[above])) above -= 1;
+  if (above < 0 || !SOLID_RULE_RE.test(cleanLine(lines[above]))) return -1;
+  const ready = lines.slice(0, above).some((line) => /^Ready to code\?$/i.test(cleanLine(line)));
+  const hinted = lines.slice(index + 1).some((line) => CLAUDE_PLAN_HINT_RE.test(cleanLine(line)));
+  return ready || hinted ? index : -1;
+}
+
 function parseClaudeApproval(screen) {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
-  const planIndex = findLastIndex(lines, (_, index) => /Claude has written up a plan and is ready to execute\. Would you like to proceed\?/i.test(wrapped(lines, index)));
+  const planIndex = claudePlanIndex(lines);
   if (planIndex >= 0) {
     const rows = parseNumberedRows(lines, planIndex + 1, lines.length);
     if (!sequentialRows(rows) || rows.length < 3 || rows.filter((row) => row.selected).length !== 1) return null;
@@ -499,8 +519,10 @@ function promptTailIsActive(prompt, screen) {
       return after.length === 0 ||
         (after.length <= 3 && /^enter to select\b/i.test(after[0]) && CLAUDE_ASK_HINT_RE.test(after.join(" ")));
     }
-    // "Esc to cancel", maybe with Claude's own suffixes; anything else after it is not the approval's
-    case "claude-approval": return ends(/esc to cancel.*(?:tab|ctrl\+e)|ctrl\+e to explain|^esc to cancel(?:\s*·\s*ctrl\+x ctrl\+k twice to stop background agents)?$/i);
+    // "Esc to cancel", maybe with Claude's own suffixes; anything else after it
+    // is not the approval's. Claude Code 2.1.353 puts it last: "tab to amend ·
+    // ctrl+x r to report unwanted prompt · esc to cancel".
+    case "claude-approval": return ends(/esc to cancel.*(?:tab|ctrl\+e)|ctrl\+e to explain|^esc to cancel(?:\s*·\s*ctrl\+x ctrl\+k twice to stop background agents)?$|^tab to amend\b.*·\s*esc to cancel$/i);
     case "claude-confirm": return ends(CLAUDE_CONFIRM_HINT_RE);
     default: return ends(CLAUDE_PLAN_HINT_RE);
   }

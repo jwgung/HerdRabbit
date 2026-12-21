@@ -6,7 +6,9 @@ import { MAX_CONTEXT, claudeQuestionContext, parseClaudePrompt } from "../src/pr
 import { parseFallbackPrompt } from "../src/prompt/fallback.mjs";
 import { answerSteps, publicCard } from "../src/prompt/screen.mjs";
 import { indexAtColumn, stringWidth } from "../src/prompt/text-width.mjs";
-import { ASK_MESSAGE, ASK_ROWS, approvalScreen, askScreen, questionScreen } from "./fixtures/claude-prompt.mjs";
+import { PromptService } from "../src/prompt/service.mjs";
+import * as claude2_1_353 from "./fixtures/claude-2.1.353-screens.mjs";
+import { ASK_MESSAGE, ASK_ROWS, approvalScreen, askScreen, fakePromptHerdr, questionScreen } from "./fixtures/claude-prompt.mjs";
 
 const labels = (parsed) => parsed?.options.map((option) => option.label);
 const keys = (steps) => steps.flatMap((step) => step.keys ?? [`text:${step.text}`]);
@@ -851,4 +853,66 @@ Ready to submit your answers?
 ❯ 1. Submit answers
   2. Cancel
 `), null);
+});
+
+// --- Claude Code 2.1.353 ----------------------------------------------------
+// The screens as the issue gives them start under the panel's rule; the solid
+// rule a panel opens under, and a plan's head, are put back above them here.
+const RULE = "─".repeat(110);
+const PLAN_HEAD = `${RULE}\n Ready to code?\n\n Here is Claude's plan:\n${"╌".repeat(110)}\n`;
+
+test("Claude Code 2.1.353's tool approval, its hint ending in esc to cancel, is the approval card", () => {
+  const parsed = parseClaudePrompt(`${RULE}\n${claude2_1_353.approval}`);
+  assert.equal(parsed?.kind, "approval");
+  assert.equal(parsed.title, "Create empty probe file hr-probe-file.txt");
+  assert.equal(parsed.question, "Do you want to proceed?");
+  assert.equal(parsed.body, "touch hr-probe-file.txt");
+  assert.deepEqual(labels(parsed), [
+    "Yes",
+    "Yes, and always allow access to /work/probe from this project",
+    "Yes, and switch to auto mode · auto mode handles these prompts for you",
+    "No",
+  ]);
+  assert.deepEqual(keys(answerSteps(parsed, { option: 0 })), ["enter"]);
+  assert.deepEqual(keys(answerSteps(parsed, { option: 3 })), ["down", "down", "down", "enter"]);
+  // later output under it: answered
+  assert.equal(parseClaudePrompt(`${RULE}\n${claude2_1_353.approval}\n⏺ Ran touch\n`), null);
+});
+
+test("Claude Code 2.1.353's plan: Would you like to proceed? under a solid rule is the plan card", () => {
+  for (const screen of [claude2_1_353.plan, `${PLAN_HEAD}${claude2_1_353.plan}`]) {
+    const parsed = parseClaudePrompt(screen);
+    assert.equal(parsed?.kind, "plan");
+    assert.equal(parsed.title, "Ready to code?");
+    assert.equal(parsed.question, "Would you like to proceed?");
+    assert.deepEqual(labels(parsed), ["Yes, and use auto mode", "Yes, manually approve edits", "Tell Claude what to change"]);
+    assert.equal(parsed.customOptionIndex, 2);
+    assert.equal(parsed.planPath, "~/.claude/plans/write-a-3-step-plan-fuzzy-glade.md");
+    assert.match(parsed.body, /cat \/work\/probe\/README\.md 출력에 인사말이 보이면 완료\.\s*$/);
+    assert.doesNotMatch(parsed.body, /[─╌]/);
+    assert.deepEqual(keys(answerSteps(parsed, { option: 1 })), ["down", "enter"]);
+    assert.deepEqual(keys(answerSteps(parsed, { text: "README는 영어로" })), ["down", "down", "text:README는 영어로", "shift+tab"]);
+  }
+  // with its head on the screen, the body runs from "Ready to code?"
+  const whole = parseClaudePrompt(`${PLAN_HEAD}${claude2_1_353.plan}`);
+  assert.match(whole.body, /^Ready to code\?\n+Here is Claude's plan:\n+Context\n/);
+  // answered: later output under its hint
+  assert.equal(parseClaudePrompt(`${claude2_1_353.plan}\n● Writing README.md\n`), null);
+});
+
+test("a Would you like to proceed? that is no plan's is no plan card", () => {
+  const screen = `● Something else\n\n${RULE}\n Would you like to proceed?\n\n ❯ 1. Yes\n   2. No\n\n Enter to select · Esc to cancel\n`;
+  assert.notEqual(parseClaudePrompt(screen)?.kind, "plan");
+});
+
+test("PromptService gives Claude Code 2.1.353's approval and plan their own cards, not the fallback", async () => {
+  const herdr = fakePromptHerdr({
+    panes: [{ pane_id: "w1:p1", agent: "claude", agent_status: "blocked" }, { pane_id: "w1:p2", agent: "claude", agent_status: "blocked" }],
+    outputs: { "w1:p1": `${RULE}\n${claude2_1_353.approval}`, "w1:p2": claude2_1_353.plan },
+  });
+  const prompts = new PromptService({ herdr, pollMs: 60_000 });
+  const approval = await prompts.card("w1:p1");
+  assert.deepEqual([approval?.kind, approval?.fallback, approval?.panel], ["approval", undefined, undefined]);
+  const plan = await prompts.card("w1:p2");
+  assert.deepEqual([plan?.kind, plan?.fallback, plan?.panel], ["plan", undefined, undefined]);
 });
