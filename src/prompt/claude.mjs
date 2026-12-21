@@ -59,6 +59,9 @@ const guardRe = (parts) => new RegExp(parts
   .map((part) => [...part.replace(/\s+/g, "")].map((char) => char.replace(/[/.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s*")).join(".*"), "i");
 const CLAUDE_EFFORT_GUARD_RE = guardRe(["←/→ to adjust · Enter to confirm", "Esc to cancel"]);
 const CLAUDE_MODEL_GUARD_RE = guardRe(["Enter to set as default", "s to use this session only", "Esc to cancel"]);
+// Claude Code 2.1.353's /model and /effort end alike: "… s to use this
+// session only · enter to save · esc to cancel"
+const CLAUDE_SAVE_GUARD_RE = guardRe(["s to use this session only · enter to save", "esc to cancel"]);
 const CLAUDE_PREVIEW_HINT_RE = /\bn to add notes\b/i;
 const PREVIEW_EDGE = "┌│└├╭╰┐┘╮╯";
 
@@ -658,7 +661,7 @@ export function claudeQuestionContext(screen, card) {
 // Enter would save a default: the fallback card leaves them to the terminal.
 export function claudeListWaits(lines) {
   const tail = compactLines(lines.slice(-16));
-  return CLAUDE_MODEL_GUARD_RE.test(tail) || CLAUDE_EFFORT_GUARD_RE.test(tail);
+  return CLAUDE_MODEL_GUARD_RE.test(tail) || CLAUDE_EFFORT_GUARD_RE.test(tail) || CLAUDE_SAVE_GUARD_RE.test(tail);
 }
 
 // ---------------------------------------------------------------------------

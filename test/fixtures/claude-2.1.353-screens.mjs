@@ -97,3 +97,26 @@ export const questionReview = `  Color:  Red
 
   ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
 `;
+
+// /model: its Enter saves a default.
+export const model = `  ❯ 1.  Default (recommended) ✔  Opus 5.5 · For complex work and everyday tasks
+    2.  Opus 5.5                 For complex work and everyday tasks
+    3.  Sonnet 5.5               Most efficient for simpler tasks
+    4.  Fable 5.2                For your toughest challenges
+    5.  Haiku 5.5                Fastest for quick answers
+    ▸   More models
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+`;
+
+// /effort: its Enter saves a default.
+export const effort = `                        Faster                             Smarter
+                        ──────────▲───────────────────────────────      Ultracode  off
+                        low     medium     high     xhigh      max      tab to toggle
+
+                                       The default effort for this model
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel
+`;

@@ -312,3 +312,21 @@ test("a panel that closed, or another one, refuses the key (409)", async () => {
   await assert.rejects(prompts.answer("w1:p1", { cardId: card.id, option: 0 }), (error) => error.status === 409);
   assert.deepEqual(herdr.sent, []);
 });
+
+// Claude Code 2.1.353's /model and /effort: their Enter saves a default, so
+// the terminal answers them. Their hint is now "… s to use this session only ·
+// enter to save · esc to cancel".
+test("Claude Code 2.1.353's /model and /effort get no card, not even the fallback", async () => {
+  const { model, effort } = await import("./fixtures/claude-2.1.353-screens.mjs");
+  const { parseFallbackPrompt } = await import("../src/prompt/fallback.mjs");
+  for (const [name, screen] of [["/model", model], ["/effort", effort]]) {
+    assert.equal(parsePanel(screen, { agent: "claude" }), null, name);
+    assert.equal(parseFallbackPrompt(screen), null, name);
+  }
+  const { prompts } = service([
+    { pane_id: "w1:p1", agent: "claude", agent_status: "idle" },
+    { pane_id: "w1:p2", agent: "claude", agent_status: "blocked" },
+  ], { "w1:p1": model, "w1:p2": effort });
+  assert.equal(await prompts.card("w1:p1"), null);
+  assert.equal(await prompts.card("w1:p2"), null);
+});
