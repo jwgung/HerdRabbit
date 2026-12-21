@@ -49,3 +49,51 @@ export const plan = ` Context
 
  ctrl+g to edit in Vim · ~/.claude/plans/write-a-3-step-plan-fuzzy-glade.md · esc to cancel
 `;
+
+// One AskUserQuestion, one choice.
+export const question = `
+  Which color?
+  ❯ 1. Red
+       Red
+    2. Blue
+       Blue
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
+`;
+
+// Several questions, the first one shown.
+export const questionTabs = `
+  Which color?
+  ❯ 1. Red
+       Red
+    2. Blue
+       Blue
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`;
+
+// Several questions, the second a multiple choice with one checked.
+export const questionMulti = `  Ask  Color ✔   Sizes ✔   Submit
+
+  Which sizes?
+  ❯ 1. [✔] Small
+           Small
+    2. [ ] Large
+           Large
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel
+`;
+
+// The review of several answers.
+export const questionReview = `  Color:  Red
+  Sizes:  Small
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+`;

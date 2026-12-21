@@ -916,3 +916,91 @@ test("PromptService gives Claude Code 2.1.353's approval and plan their own card
   const plan = await prompts.card("w1:p2");
   assert.deepEqual([plan?.kind, plan?.fallback, plan?.panel], ["plan", undefined, undefined]);
 });
+
+// The issue's question screens start under their header: a single question's
+// `Ask · Color` and several questions' tab row are put back above them here
+// where the card's title needs them.
+const ASK_HEADER = "  Ask · Color\n";
+const ASK_TABS = "  Ask  Color   Sizes   Submit\n";
+
+test("Claude Code 2.1.353's single question: Ask · Color heads it, Type something else takes a typed answer", () => {
+  for (const [screen, title] of [[`${ASK_HEADER}${claude2_1_353.question}`, "Color"], [claude2_1_353.question, "Question"]]) {
+    const parsed = parseClaudePrompt(screen);
+    assert.equal(parsed?.kind, "question", title);
+    assert.equal(parsed.title, title);
+    assert.equal(parsed.question, "Which color?");
+    assert.deepEqual(parsed.options, [{ label: "Red", description: "Red" }, { label: "Blue", description: "Blue" }]);
+    assert.equal(parsed.multiSelect, false);
+    assert.equal(parsed.customOptionIndex, 2);
+    assert.deepEqual(keys(answerSteps(parsed, { option: 1 })), ["down", "enter"]);
+    assert.deepEqual(keys(answerSteps(parsed, { text: "Green" })), ["down", "down", "text:Green", "enter"]);
+    assert.throws(() => answerSteps(parsed, { action: "chat" }), /no such action/);
+  }
+  // answered: later output under its hint
+  assert.equal(parseClaudePrompt(`${ASK_HEADER}${claude2_1_353.question}\n● Red it is\n`), null);
+});
+
+test("Claude Code 2.1.353's question tabs: the first question is 1 of 2", () => {
+  const parsed = parseClaudePrompt(`${ASK_TABS}${claude2_1_353.questionTabs}`);
+  assert.equal(parsed?.kind, "question");
+  assert.equal(parsed.title, "Color · 1 of 2");
+  assert.equal(parsed.question, "Which color?");
+  assert.deepEqual(labels(parsed), ["Red", "Blue"]);
+  assert.equal(parsed.customOptionIndex, 2);
+  assert.deepEqual(keys(answerSteps(parsed, { option: 0 })), ["enter"]);
+  // without its tab row the same question still reads
+  assert.equal(parseClaudePrompt(claude2_1_353.questionTabs)?.question, "Which color?");
+});
+
+test("Claude Code 2.1.353's multiple choice: ticks, the Sizes tab, Next under the rows", () => {
+  const parsed = parseClaudePrompt(claude2_1_353.questionMulti);
+  assert.equal(parsed?.kind, "question");
+  assert.equal(parsed.title, "Sizes · 2 of 2");
+  assert.equal(parsed.question, "Which sizes?");
+  assert.equal(parsed.multiSelect, true);
+  assert.deepEqual(parsed.options, [{ label: "Small", description: "Small" }, { label: "Large", description: "Large" }]);
+  assert.equal(parsed.customOptionIndex, null);
+  assert.deepEqual(parsed.checkedOptionIndices, [0]);
+  // Small stays ticked, Large is ticked, then → to the next step
+  assert.deepEqual(keys(answerSteps(parsed, { options: [0, 1] })), ["down", "enter", "right"]);
+  // only Large: Small is unticked first
+  assert.deepEqual(keys(answerSteps(parsed, { options: [1] })), ["enter", "down", "enter", "right"]);
+  // the cursor on Next: still the same card, the cursor past the rows
+  const onNext = parseClaudePrompt(claude2_1_353.questionMulti.replace("❯ 1. [✔] Small", "  1. [✔] Small").replace("       Next", "     ❯ Next"));
+  assert.equal(onNext?.kind, "question");
+  assert.equal(onNext.id, parsed.id);
+  assert.deepEqual(keys(answerSteps(onNext, { options: [0] })), ["right"]);
+});
+
+test("Claude Code 2.1.353's review of the answers is the review card", () => {
+  const parsed = parseClaudePrompt(claude2_1_353.questionReview);
+  assert.equal(parsed?.kind, "menu");
+  assert.equal(parsed.title, "Review your answers");
+  assert.deepEqual(parsed.answers, [{ question: "Color", answer: "Red" }, { question: "Sizes", answer: "Small" }]);
+  assert.deepEqual(labels(parsed), ["Submit answers", "Cancel"]);
+  assert.deepEqual(keys(answerSteps(parsed, { option: 0 })), ["enter"]);
+  assert.deepEqual(keys(answerSteps(parsed, { option: 1 })), ["down", "enter"]);
+  // with its tab row above it too
+  assert.equal(parseClaudePrompt(`  Ask  Color ✔   Sizes ✔   Submit\n\n${claude2_1_353.questionReview}`)?.title, "Review your answers");
+  // answered: later output under its hint
+  assert.equal(parseClaudePrompt(`${claude2_1_353.questionReview}\n● Thanks\n`), null);
+  // a numbered Submit answers / Cancel with no answers over it is no review
+  assert.equal(parseClaudePrompt("  ❯ 1. Submit answers\n    2. Cancel\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n")?.kind ?? null, null);
+});
+
+test("PromptService gives Claude Code 2.1.353's questions and review their own cards", async () => {
+  const screens = {
+    "w1:p1": `${ASK_HEADER}${claude2_1_353.question}`,
+    "w1:p2": claude2_1_353.questionMulti,
+    "w1:p3": claude2_1_353.questionReview,
+  };
+  const herdr = fakePromptHerdr({
+    panes: Object.keys(screens).map((paneId) => ({ pane_id: paneId, agent: "claude", agent_status: "blocked" })),
+    outputs: screens,
+  });
+  const prompts = new PromptService({ herdr, pollMs: 60_000 });
+  const cards = await Promise.all(Object.keys(screens).map((paneId) => prompts.card(paneId)));
+  assert.deepEqual(cards.map((card) => [card?.kind, card?.title, card?.fallback]), [
+    ["question", "Color", undefined], ["question", "Sizes · 2 of 2", undefined], ["menu", "Review your answers", undefined],
+  ]);
+});

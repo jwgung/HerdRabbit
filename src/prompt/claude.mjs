@@ -38,10 +38,17 @@ import {
 } from "./screen.mjs";
 import { indexAtColumn, stringWidth } from "./text-width.mjs";
 
-// several questions navigate between tabs: "Tab/Arrow keys to navigate"
-const CLAUDE_ASK_HINT_RE = /enter to select.*(?:↑\/↓|tab\/arrow keys) to navigate.*esc to cancel/i;
-// question tabs, whole (`←  ☒ Route  ☐ Author  ✔ Submit  →`) or cut off by a narrow pane
-const CLAUDE_TABS_RE = /^←\s+[☐☒☑✔]/;
+// several questions navigate between tabs: "Tab/Arrow keys to navigate".
+// Claude Code 2.1.353 names the arrows first: "↑/↓ to navigate · ←/→ to
+// switch · enter to select · esc to cancel", "space to toggle" in a multiple choice.
+const CLAUDE_ASK_HINT_RE = /enter to select.*(?:↑\/↓|tab\/arrow keys) to navigate.*esc to cancel|↑\/↓ to navigate.*(?:enter to select|space to toggle).*esc to cancel/i;
+// question tabs, whole (`←  ☒ Route  ☐ Author  ✔ Submit  →`) or cut off by a
+// narrow pane; since 2.1.353 `Ask  Color ✔   Sizes   Submit`, ✔ after an answered one
+const CLAUDE_TABS_RE = /^←\s+[☐☒☑✔]|^Ask\s{2,}\S/;
+// 2.1.353's header over a single question: `Ask · Color`
+const CLAUDE_ASK_CHIP_RE = /^Ask · (\S.*)$/;
+// the row a typed answer goes in: "Type something.", since 2.1.353 "Type something else"
+const CLAUDE_TYPED_ROW_RE = /^Type something(?: else)?\.?$/i;
 // the review step's last row: "2. Cancel", maybe the selected one
 const CLAUDE_SUBMIT_CANCEL_RE = /^(?:[›>❯]\s*)?\d+\.\s+Cancel$/i;
 // Claude Code's unnumbered menus (the folder-trust check on a new folder, among others)
@@ -81,13 +88,16 @@ function parseClaudeQuestion(screen) {
   const lines = preview ? withoutPreview(raw, Math.max(0, hintIndex - 64), hintIndex) : raw;
   const end = preview ? findLastIndex(lines.slice(0, hintIndex), (line) => isDivider(line)) : hintIndex;
   const rows = menuRows(lines, Math.max(0, hintIndex - 64), end);
-  // a multiple choice draws an unnumbered Submit row between the typed answer and "Chat about this"
+  // a multiple choice draws an unnumbered Submit row between the typed answer
+  // and "Chat about this"; Claude Code 2.1.353 an unnumbered Next under its last row
   const submitLine = rows.length < 2 ? undefined
     : lines.slice(rows.at(-2).lineIndex + 1, rows.at(-1).lineIndex).map(cleanLine).find((line) => /^(?:[›>❯]\s*)?Submit$/.test(line));
-  const onSubmit = submitLine !== undefined && SELECTED_RE.test(submitLine);
+  const nextLine = rows.length < 2 || submitLine !== undefined ? undefined
+    : lines.slice(rows.at(-1).lineIndex + 1, end).map(cleanLine).find((line) => /^(?:[›>❯]\s*)?Next$/.test(line));
+  const onSubmit = [submitLine, nextLine].some((line) => line !== undefined && SELECTED_RE.test(line));
   if (!sequentialRows(rows) || rows.filter((row) => row.selected).length !== (onSubmit ? 0 : 1)) return null;
   const chatIndex = rows.findIndex((row) => row.label === "Chat about this");
-  let customIndex = rows.findIndex((row) => /^Type something\.?$/i.test(row.label));
+  let customIndex = rows.findIndex((row) => CLAUDE_TYPED_ROW_RE.test(row.label));
   // typed into, the row shows the draft instead of "Type something."
   const drafted = customIndex < 0 && !preview && chatIndex > 1
     && lines.slice(rows[chatIndex - 1].lineIndex + 1, rows[chatIndex].lineIndex).some((line) => isDivider(line))
@@ -95,6 +105,9 @@ function parseClaudeQuestion(screen) {
   if (drafted) customIndex = chatIndex - 1;
   if (preview) {
     if (customIndex >= 0 || chatIndex >= 0) return null;
+  } else if (chatIndex < 0) {
+    // Claude Code 2.1.353 has no "Chat about this": the typed answer's row is the last
+    if (customIndex !== rows.length - 1 || customIndex < 1) return null;
   } else if (chatIndex !== rows.length - 1 || customIndex !== chatIndex - 1 || customIndex < 1) return null;
   const tabs = claudeTabs(lines, rows[0].lineIndex);
   const question = claudeQuestionText(lines, tabs?.index ?? -1, rows[0].lineIndex) ?? nearestQuestion(lines, rows[0].lineIndex);
@@ -104,10 +117,15 @@ function parseClaudeQuestion(screen) {
   const multiSelect = optionRows.some((row) => /^\s*(?:[›>❯]\s*)?\d+\.\s+\[[ xX✓✔]\]/.test(lines[row.lineIndex]));
   if (onSubmit && !multiSelect) return null;
   const submit = multiSelect && submitLine !== undefined;
+  const next = multiSelect && nextLine !== undefined;
   const rowAt = rows.findIndex((row) => row.selected);
-  // the cursor's place among the rows it moves through, Submit counted before the last one
-  const selectedIndex = onSubmit ? rows.length - 1 : submit && rowAt === rows.length - 1 ? rowAt + 1 : rowAt;
-  const current = tabs?.tabs.findIndex((tab) => !tab.answered) ?? -1;
+  // the cursor's place among the rows it moves through, Submit counted before
+  // the last one, Next after it
+  const selectedIndex = onSubmit ? (next ? rows.length : rows.length - 1) : submit && rowAt === rows.length - 1 ? rowAt + 1 : rowAt;
+  // the question shown is the first one not answered; 2.1.353 marks a multiple
+  // choice answered once a row is ticked, so with every tab answered it is the last
+  const unanswered = tabs?.tabs.findIndex((tab) => !tab.answered) ?? -1;
+  const current = unanswered >= 0 || !tabs?.newer ? unanswered : tabs.tabs.length - 1;
   const title = tabs && current >= 0 ? `${tabs.tabs[current].label}${tabs.whole && tabs.tabs.length > 1 ? ` · ${current + 1} of ${tabs.tabs.length}` : ""}`
     : chip ?? (multiSelect ? "Multiple choice" : "Question");
   return finishPrompt("claude", {
@@ -116,7 +134,8 @@ function parseClaudeQuestion(screen) {
     multiSelect, customOptionIndex: multiSelect || preview ? null : customIndex,
   }, {
     responder: "claude-question",
-    menuLabels: submit ? [...rows.slice(0, -1).map((row) => row.label), "Submit", rows.at(-1).label] : rows.map((row) => row.label),
+    menuLabels: submit ? [...rows.slice(0, -1).map((row) => row.label), "Submit", rows.at(-1).label]
+      : next ? [...rows.map((row) => row.label), "Next"] : rows.map((row) => row.label),
     selectedIndex,
     checkedOptionIndices: optionRows.flatMap((row, index) => row.checked ? [index] : []),
     customMenuIndex: preview ? null : customIndex,
@@ -140,7 +159,7 @@ function claudeChip(lines, firstRow) {
   for (let index = firstRow - 1; index >= Math.max(0, firstRow - 40); index -= 1) {
     const line = cleanLine(lines[index]);
     if (isDivider(line) || CLAUDE_TABS_RE.test(line)) return null;
-    const chip = /^[☐☒☑✔]\s+(\S.*)$/.exec(line);
+    const chip = /^[☐☒☑✔]\s+(\S.*)$/.exec(line) ?? CLAUDE_ASK_CHIP_RE.exec(line);
     if (chip !== null) return chip[1].trim();
   }
   return null;
@@ -153,6 +172,14 @@ function claudeTabs(lines, beforeIndex) {
     const line = cleanLine(lines[index]);
     if (SOLID_RULE_RE.test(line)) return null;
     if (!CLAUDE_TABS_RE.test(line)) continue;
+    if (/^Ask\s/.test(line)) {
+      // 2.1.353: `Ask  Color ✔   Sizes   Submit`, the last one the review's
+      const names = line.replace(/^Ask\s+/, "").split(/\s{2,}/).map((name) => name.trim()).filter(Boolean);
+      const whole = names.at(-1) === "Submit";
+      const tabs = (whole ? names.slice(0, -1) : names)
+        .map((name) => ({ label: name.replace(/\s*✔$/, ""), answered: /✔$/.test(name) }));
+      return { index, whole, tabs, newer: true };
+    }
     const tabs = [...line.replace(/^←/, "").replace(/→$/, "").matchAll(/([☐☒☑✔])\s+(.+?)(?=\s{2,}|\s*$)/g)]
       .filter((match) => match[1] !== "✔")
       .map((match) => ({ label: match[2].trim(), answered: match[1] !== "☐" }));
@@ -167,7 +194,7 @@ function claudeQuestionText(lines, tabsIndex, firstRow) {
   for (let index = firstRow - 1; index > Math.max(tabsIndex, firstRow - 30); index -= 1) {
     const line = cleanLine(lines[index]);
     if (!line) { if (text.length > 0) break; continue; }
-    if (/^[☐☒☑✔]\s+\S/.test(line) || isDivider(line) || CLAUDE_TABS_RE.test(line)) break;
+    if (/^[☐☒☑✔]\s+\S/.test(line) || CLAUDE_ASK_CHIP_RE.test(line) || isDivider(line) || CLAUDE_TABS_RE.test(line)) break;
     text.unshift(line);
   }
   return text.length > 0 ? normalizeText(text.join(" ")) : null;
@@ -238,10 +265,37 @@ function claudeReviewAnswers(panel, width) {
 // pane) is cut off at the top, tabs and heading out of view: then the screen's
 // first line starts it, and only Claude's own answers (`→ …`) and rows make it
 // the review.
+// Claude Code 2.1.353's review has no heading or question: each answer as
+// `Color:  Red` over the rows `1. Submit answers` and `2. Cancel`.
+function parseClaudeAnswerList(lines) {
+  const first = findLastIndex(lines, (line) => /^(?:[›>❯]\s*)?1\.\s+Submit answers$/i.test(cleanLine(line)));
+  if (first < 0) return null;
+  const rows = parseNumberedRows(lines, first, lines.length);
+  if (!sequentialRows(rows) || rows.filter((row) => row.selected).length !== 1
+    || rows.map((row) => row.label).join("\n") !== "Submit answers\nCancel") return null;
+  let top = first - 1;
+  while (top >= 0 && !cleanLine(lines[top])) top -= 1;
+  const answers = [];
+  for (let index = top; index >= 0; index -= 1) {
+    const line = cleanLine(lines[index]);
+    const item = /^(\S[^:]*?):\s{2,}(\S.*)$/.exec(line);
+    if (!item) break;
+    answers.unshift({ question: item[1].trim(), answer: item[2].trim() });
+  }
+  if (answers.length === 0) return null;
+  return finishPrompt("claude", {
+    kind: "menu", title: "Review your answers", question: "Submit your answers?", body: null, answers,
+    options: rows.map((row) => ({ label: row.label, description: null })), multiSelect: false, customOptionIndex: null,
+  }, {
+    responder: "claude-submit", menuLabels: rows.map((row) => row.label), selectedIndex: rows.findIndex((row) => row.selected),
+    checkedOptionIndices: [], customMenuIndex: null,
+  });
+}
+
 function parseClaudeSubmit(screen) {
   const lines = screen.replace(ANSI_RE, "").split(/\r?\n/);
   const questionIndex = findLastIndex(lines, (line) => /^Ready to submit your answers\?$/i.test(cleanLine(line)));
-  if (questionIndex < 0) return null;
+  if (questionIndex < 0) return parseClaudeAnswerList(lines);
   const tabsIndex = findLastIndex(lines.slice(0, questionIndex), (line) => CLAUDE_TABS_RE.test(cleanLine(line)));
   const panel = lines.slice(tabsIndex + 1, questionIndex);
   if (panel.some((line) => isDivider(line))) return null;
@@ -517,7 +571,7 @@ function promptTailIsActive(prompt, screen) {
       // Everything under it must be that one hint, from its "Enter to select":
       // another prompt's "Esc to cancel" (a trust check, a later menu) is not the review's.
       return after.length === 0 ||
-        (after.length <= 3 && /^enter to select\b/i.test(after[0]) && CLAUDE_ASK_HINT_RE.test(after.join(" ")));
+        (after.length <= 3 && /^(?:enter to select|↑\/↓ to navigate)\b/i.test(after[0]) && hintEnds(after, CLAUDE_ASK_HINT_RE));
     }
     // "Esc to cancel", maybe with Claude's own suffixes; anything else after it
     // is not the approval's. Claude Code 2.1.353 puts it last: "tab to amend ·
