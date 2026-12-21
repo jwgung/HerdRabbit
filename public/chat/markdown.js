@@ -141,10 +141,12 @@ export function codeIsFilePath(code) {
 
 const MAX_INLINE_DEPTH = 16;
 
-// The marks in a line, left to right. The pattern is only tried where a mark
+// The marks in a line, left to right. As in CommonMark, `*`, `**` and `~~`
+// mark only where they touch their words: `2 * 3 * 4` and `*.log and *.tmp`
+// keep their stars. The pattern is only tried where a mark
 // can start, and where its closer may be far away, only if one is there.
 export function* inlineMarks(source) {
-  const marker = /(`[^`\n]+`|\\\(.+?\\\)|\[[^\]\n]*\]\([^\s)]+\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|(?<![\w.@/-])www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|(?<![\p{L}\p{N}\p{M}_])__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|(?<!\*)\*[^*\n]+\*(?!\*)|(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
+  const marker = /(`[^`\n]+`|\\\(.+?\\\)|\[[^\]\n]*\]\([^\s)]+\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|(?<![\w.@/-])www\.[!-;=?-~]+|\*\*(?=[^\s*])[^*\n]*?[^\s*]\*\*|(?<![\p{L}\p{N}\p{M}_])__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~(?=[^\s~])[^~\n]*?[^\s~]~~|(?<!\*)\*(?=[^\s*])[^*\n]*?[^\s*]\*(?!\*)|(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
   const emphasis = /(?<![\p{L}\p{N}\p{M}_])_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
   const opener = /[`[<*_~]|\\\(|file:\/\/\/|https?:\/\/|www\./gu;
   const next = (pattern) => {
@@ -259,12 +261,14 @@ export function isTableSeparator(line) {
   let row = line.trim();
   if (row.startsWith("|")) row = row.slice(1);
   if (row.endsWith("|")) row = row.slice(0, -1);
-  const columns = row.split("|");
+  const columns = row.split(/(?<!\\)\|/u);
   return columns.length >= 2 && columns.every((column) => /^:?-{3,}:?$/u.test(column.trim()));
 }
 
+// A row's cells: `\|` is a pipe inside a cell (in a code span too), as in GFM.
 function cells(line) {
-  return line.trim().replace(/^\|/u, "").replace(/\|$/u, "").split("|").map((cell) => cell.trim());
+  return line.trim().replace(/^\|/u, "").replace(/(?<!\\)\|$/u, "").split(/(?<!\\)\|/u)
+    .map((cell) => cell.replace(/\\\|/gu, "|").trim());
 }
 const lineAt = (lines, index) => lines[index] ?? "";
 const startsTable = (lines, index) => lineAt(lines, index).includes("|") && isTableSeparator(lineAt(lines, index + 1));
@@ -364,17 +368,20 @@ export function parseMarkdown(source, depth = 0) {
     const line = lineAt(lines, index);
     if (line.trim() === "") { index += 1; continue; }
 
-    const fence = /^( {0,3})```\s*([^\s`]*)/u.exec(line);
+    // a fence of three backticks or more, closed only by one at least as long:
+    // ````markdown can hold a ``` block
+    const fence = /^( {0,3})(`{3,})\s*([^\s`]*)/u.exec(line);
     if (fence !== null) {
       const indent = fence[1] ?? "";
+      const closer = new RegExp(`^\\s{0,3}\`{${fence[2].length},}\\s*$`, "u");
       const body = [];
       index += 1;
-      while (index < lines.length && !/^\s{0,3}```\s*$/u.test(lineAt(lines, index))) {
+      while (index < lines.length && !closer.test(lineAt(lines, index))) {
         const bodyLine = lineAt(lines, index++);
         body.push(bodyLine.startsWith(indent) ? bodyLine.slice(indent.length) : bodyLine.trimStart());
       }
       if (index < lines.length) index += 1;
-      blocks.push({ type: "code", language: fence[2] ?? "", value: body.join("\n") });
+      blocks.push({ type: "code", language: fence[3] ?? "", value: body.join("\n") });
       continue;
     }
 

@@ -117,3 +117,27 @@ test("a folder written out in full becomes a button in prose and in code", () =>
   assert.equal(codeIsFilePath("/compact"), false);
   assert.equal(codeIsFilePath("src/foo"), false);
 });
+
+test("a code block opened with four backticks holds a ``` block inside it", () => {
+  const blocks = parseMarkdown("Here is a README:\n\n````markdown\n# Title\n\n```js\nconsole.log(1)\n```\n\nMore text\n````\n\nAfter the block.");
+  assert.deepEqual(blocks.filter((block) => block.type === "code").map((block) => [block.language, block.value]),
+    [["markdown", "# Title\n\n```js\nconsole.log(1)\n```\n\nMore text"]]);
+  assert.match(html("````\na\n```\nb\n````\n\nafter"), /<p>after<\/p>/u);
+  // a closing fence shorter than the opening one does not close it; an equal or longer one does
+  assert.deepEqual(parseMarkdown("```\na\n````\nb").filter((block) => block.type === "code").map((block) => block.value), ["a"]);
+});
+
+test("a *, ** or ~~ with a space on both sides is the character itself, not emphasis", () => {
+  assert.equal(html("Compute 2 * 3 * 4 = 24"), "<p>Compute 2 * 3 * 4 = 24</p>");
+  assert.equal(html("Remove *.log and *.tmp files"), "<p>Remove *.log and *.tmp files</p>");
+  assert.equal(html("a ** b ** c"), "<p>a ** b ** c</p>");
+  assert.equal(html("a ~~ b ~~ c"), "<p>a ~~ b ~~ c</p>");
+  // emphasis still reads where it touches its words
+  assert.match(html("*one* **two** ~~three~~ *a*"), /<em>one<\/em> <strong>two<\/strong> <del>three<\/del> <em>a<\/em>/u);
+});
+
+test("an escaped pipe in a table cell stays in the cell", () => {
+  const out = html("| Command | Meaning |\n| --- | --- |\n| `ls \\| wc -l` | count files |");
+  assert.match(out, /<td><code[^>]*>ls \| wc -l<\/code><\/td><td>count files<\/td><\/tr>/u);
+  assert.doesNotMatch(out, /<td>[^<]*<\/td><td>[^<]*<\/td><td>/u);
+});
