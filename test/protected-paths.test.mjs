@@ -31,6 +31,8 @@ async function fakeHome(context) {
     agyToken: join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
     kiroData: join(home, ".local", "share", "kiro-cli", "data.sqlite3"),
     kiroJournal: join(home, ".local", "share", "kiro-cli", "data.sqlite3-journal"),
+    opencodeAuth: join(home, ".local", "share", "opencode", "auth.json"),
+    piAuth: join(home, ".pi", "agent", "auth.json"),
     netrc: join(home, ".netrc"),
     gitCredentials: join(home, ".git-credentials"),
     awsCredentials: join(home, ".aws", "credentials"),

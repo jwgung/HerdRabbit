@@ -63,6 +63,11 @@ export function credentialRules({ home, env = {}, data = defaultDataPaths(home) 
   const codex = codexAdapter.locate(environment);
   const kiroData = kiroAdapter.locate(environment).db;
   files.push(claude.credentials, claude.global, codex.auth, agyAdapter.locate(environment).token, kiroData);
+  // OpenCode's and Pi's sign-ins and API keys: <XDG_DATA_HOME>/opencode/auth.json
+  // and <PI_CODING_AGENT_DIR>/auth.json (~/.pi/agent by default)
+  const dataHome = environment.XDG_DATA_HOME ? posix.resolve(root, environment.XDG_DATA_HOME) : at(".local", "share");
+  const piAgent = environment.PI_CODING_AGENT_DIR ? posix.resolve(root, environment.PI_CODING_AGENT_DIR) : at(".pi", "agent");
+  files.push(posix.join(dataHome, "opencode", "auth.json"), posix.join(piAgent, "auth.json"));
   return {
     trees: trees.map((path) => posix.resolve(path)),
     files: files.map((path) => posix.resolve(path)),
