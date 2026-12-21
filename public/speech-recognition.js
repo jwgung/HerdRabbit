@@ -78,8 +78,13 @@ export function createSpeechButton({ button, textarea, onStateChange = () => {},
     textarea.value = withoutShown();
     shown = "";
     heard = null;
-    recognition = createRecognizer(Recognition, {
+    // Once stopped (by the mic, or by a send that emptied the box), this
+    // recognizer is no longer the one listening: what it still hands over
+    // (Chrome sends its last final after stop()) changes nothing, or the sent
+    // words would come back into the box.
+    const current = createRecognizer(Recognition, {
       onInterim: (text) => {
+        if (recognition !== current) return;
         if (text.trim()) heard = null;
         const base = withoutShown();
         const next = appended(base, text.trim());
@@ -88,6 +93,7 @@ export function createSpeechButton({ button, textarea, onStateChange = () => {},
         onTextChange();
       },
       onFinal: (text) => {
+        if (recognition !== current) return;
         const words = text.trim();
         if (!words) return;
         // The final result replaces the interim that was shown for it, or
@@ -104,6 +110,7 @@ export function createSpeechButton({ button, textarea, onStateChange = () => {},
       onEnd: () => {
         // Chrome stops after a silence or a network hiccup; restart while the
         // user is still dictating. The next words are new ones.
+        if (recognition !== current) return;
         heard = null;
         if (listening) {
           try { recognition.start(); } catch { stop(); }
@@ -112,10 +119,12 @@ export function createSpeechButton({ button, textarea, onStateChange = () => {},
         }
       },
       onError: (error) => {
+        if (recognition !== current) return;
         if (error === "not-allowed" || error === "service-not-allowed") stop();
         // "no-speech" and "aborted" are normal; the onEnd handler restarts.
       },
     });
+    recognition = current;
     try {
       recognition.start();
       listening = true;
