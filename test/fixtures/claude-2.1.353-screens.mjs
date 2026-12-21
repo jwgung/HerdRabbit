@@ -1,0 +1,51 @@
+// Claude Code 2.1.353's prompt screens, drawn in a 110x50 tmux pane with
+// their styles taken off (paths changed). HerdRabbit read Claude Code 2.1.322's.
+
+// A tool approval (Code Mode shows `⎿  $ touch …` in place of `● Bash(`), its hint ending in esc to cancel.
+export const approval = ` Create empty probe file hr-probe-file.txt
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch hr-probe-file.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /work/probe from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
+`;
+
+// A plan: its text under `Ready to code?` between dashed rules, the question under a solid rule.
+export const plan = ` Context
+
+ 프로젝트에 인사말을 담은 README.md가 없어 추가한다. 기대 결과물: 작업 디렉터리 루트의 README.md 한 개
+ ("Hello" 인사).
+
+ 의도
+
+ 사용자는 "hello"라고 인사하는 README.md 파일을 원한다.
+
+ 단계
+
+ 1. 대상 위치 확정: /work/probe/README.md (기존 파일 없음 가정, 있으면
+    덮어쓰기 전 내용 확인)
+ 2. README.md 작성: # Hello 제목과 Hello, world! 인사 한 줄을 넣는다.
+ 3. 검증: 파일이 생성되었고 내용이 의도대로인지 cat으로 확인한다.
+
+ 검증
+
+ cat /work/probe/README.md 출력에 인사말이 보이면 완료.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl+g to edit in Vim · ~/.claude/plans/write-a-3-step-plan-fuzzy-glade.md · esc to cancel
+`;
