@@ -74,3 +74,30 @@ test("stores the latest application asset for the next offline launch", async ()
   await responsePromise;
   assert.equal(storedBody(), "network");
 });
+
+// Opened offline right after an install or update, the page loads only what
+// the worker cached at install: a module some page script imports but the
+// shell leaves out fails the whole import graph.
+test("the app shell holds every module the page's scripts import", async () => {
+  const { readdir } = await import("node:fs/promises");
+  const { posix } = await import("node:path");
+  const root = new URL("../public/", import.meta.url);
+  const shell = new Set([...workerSource.matchAll(/"(\/[^"?]+)(?:\?[^"]*)?"/gu)].map((match) => match[1]));
+  const missing = [];
+  async function walk(folder) {
+    for (const entry of await readdir(new URL(folder, root), { withFileTypes: true })) {
+      const path = `${folder}${entry.name}`;
+      if (entry.isDirectory()) {
+        if (entry.name !== "vendor") await walk(`${path}/`);
+      } else if (/\.m?js$/u.test(entry.name) && path !== "sw.js") {
+        const source = await readFile(new URL(path, root), "utf8");
+        for (const match of source.matchAll(/^\s*(?:import|export)\s[^;]*?from\s+"(\.{1,2}\/[^"?]+)/gmu)) {
+          const target = `/${posix.normalize(posix.join(posix.dirname(path), match[1]))}`;
+          if (!shell.has(target)) missing.push(`${target} (imported by /${path})`);
+        }
+      }
+    }
+  }
+  await walk("");
+  assert.deepEqual(missing, []);
+});
