@@ -1,0 +1,20 @@
+Warning: Code Mode (experimental) isn't available: claude -p and Agent SDK apps get it only when CLAUDE_CODE_EXPERIMENTAL_CODE_MODE is in the env block of --settings (the SDK's settings option). Starting with the ordinary tools.
+You are currently using your subscription to power your Claude Code usage
+
+Current session: 22% used · 3m of 5h · resets Dec 22, 2:10am (Asia/Seoul)
+Current week (all models): 23% used · day 5 of 7 · resets Dec 24, 8am (Asia/Seoul)
+
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
+
+Last 24h · 1927 requests · 5 sessions
+  71%  Start fresh when you switch tasks · run /clear
+  57%  Check which model "general-purpose" subagents use
+  Top skills: /commit-and-verify 1%, /vault-log 1%
+  Top subagents: general-purpose 57%, commit-and-verify 1%, security-validator 1%
+
+Last 7d · 29871 requests · 14 sessions
+  92%  Review sessions active over many hours · whole sessions with requests in 8 or more separate hours
+  66%  Start fresh when you switch tasks · run /clear
+  64%  Check which model "general-purpose" subagents use
+  Top subagents: general-purpose 64%, security-validator 3%, intent-validator 2%, doc-validator 2%, code-simplifier 1%, test-validator 1%, commit-and-verify 1%, create-pr 1%, +1 more
