@@ -15,6 +15,21 @@ test("Claude's /usage gives the session and each week, with when they reset as i
   assert.deepEqual(usage.notes, ["This sign-in ends between 2026-11-15 and 2026-11-18 (in 5 days at the earliest)."]);
 });
 
+test("Claude Code 2.1.353's /usage puts how far into the window before the reset, kept as the detail", async () => {
+  const usage = parseClaudeUsage(await fixture("claude-2.1.353.txt"));
+  assert.deepEqual(usage.meters, [
+    { label: "Session", usedPercent: 22, resetsAt: null, resetsText: "Dec 22, 2:10am (Asia/Seoul)", detail: "3m of 5h" },
+    { label: "Week · all models", usedPercent: 23, resetsAt: null, resetsText: "Dec 24, 8am (Asia/Seoul)", detail: "day 5 of 7" },
+  ]);
+  assert.deepEqual(usage.notes, []);
+});
+
+test("Claude's /usage line with a window detail and no reset keeps the detail", () => {
+  assert.deepEqual(parseClaudeUsage("Current session: 5% used · 1h of 5h\n").meters, [
+    { label: "Session", usedPercent: 5, resetsAt: null, resetsText: null, detail: "1h of 5h" },
+  ]);
+});
+
 test("Claude without plan limits says why instead of showing nothing", () => {
   assert.throws(() => parseClaudeUsage("/usage is only available for subscription plans.\n"),
     (error) => error instanceof AiUsageError && error.message === "/usage is only available for subscription plans.");
