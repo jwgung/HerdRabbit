@@ -5,6 +5,7 @@ import { createSnapshotModel } from "./app/snapshot.js?v=1.4.82";
 import { createNotifications } from "./app/notifications.js?v=1.4.82";
 import { createSettings } from "./app/settings.js?v=1.4.82";
 import { createComposer } from "./app/composer.js?v=1.4.82";
+import { createStartRetry } from "./app/start-retry.js?v=1.4.82";
 import { createSidebarRows } from "./app/sidebar-rows.js?v=1.4.82";
 import { createHeaderMore } from "./app/header-more.js?v=1.4.82";
 import { createAccountDialogs } from "./app/account-dialogs.js?v=1.4.82";
@@ -1736,24 +1737,38 @@ async function start() {
       });
     }).catch(() => {});
   }
-  try {
-    const authStatus = await api("/api/auth/status", { csrf: false });
-    state.passkeyAvailable = authStatus.passkeyAvailable === true;
-    state.authRequired = authStatus.required === true;
-    syncSettings();
-    if (authStatus.required && !authStatus.authenticated) {
-      showLogin();
-      return;
-    }
-    await initializeApplication();
-  } catch (error) {
-    if (error.code === "authentication_required") return;
-    document.body.classList.remove("auth-pending", "auth-required");
-    document.body.classList.add("auth-ready");
-    elements.shell.inert = false;
-    setConnection("error", error.message);
-    showTerminalMessage(`Could not initialize: ${error.message}`);
-  }
+  // A first connection that fails (the tailnet or this PC still waking) is
+  // tried again, sooner when the browser is online again or the page in view.
+  const startRetry = createStartRetry({
+    run: async () => {
+      try {
+        const authStatus = await api("/api/auth/status", { csrf: false });
+        state.passkeyAvailable = authStatus.passkeyAvailable === true;
+        state.authRequired = authStatus.required === true;
+        syncSettings();
+        if (authStatus.required && !authStatus.authenticated) {
+          showLogin();
+          return;
+        }
+        await initializeApplication();
+      } catch (error) {
+        if (error.code === "authentication_required") return;
+        throw error;
+      }
+    },
+    onWait: (error, delay) => {
+      document.body.classList.remove("auth-pending", "auth-required");
+      document.body.classList.add("auth-ready");
+      elements.shell.inert = false;
+      setConnection("error", error.message);
+      showTerminalMessage(`Could not initialize: ${error.message}. Trying again in ${Math.round(delay / 1000)} s.`);
+    },
+    setTimer: (fn, delay) => window.setTimeout(fn, delay),
+    clearTimer: (timer) => window.clearTimeout(timer),
+  });
+  window.addEventListener("online", () => startRetry.now());
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) startRetry.now(); });
+  await startRetry.start();
 }
 
 void start();

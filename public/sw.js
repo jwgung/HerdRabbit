@@ -155,6 +155,8 @@ const APP_SHELL = [
   "/composer-popup.js?v=1.4.82",
   "/composer-slash.js?v=1.4.82",
   "/speech-recognition.js?v=1.4.82",
+  "/file-preview.js?v=1.4.82",
+  "/app/start-retry.js?v=1.4.82",
   "/manifest.webmanifest",
   "/icons/rabbit-outline-v33.svg",
   "/icons/app-icon.svg",
