@@ -27,3 +27,14 @@ test("recognizes git's URL password prompt and the plain password and passphrase
   }
   expect(secretPrompt("Enter your favourite password:")).toBeNull();
 });
+
+test("recognizes passwd's and ssh-keygen's prompts for a new or current secret", () => {
+  for (const prompt of ["Current password:", "New password:", "Retype new password:", "(current) UNIX password:",
+    "Enter passphrase for /home/a/.ssh/id_ed25519:", "Enter passphrase (empty for no passphrase):", "Enter same passphrase again:",
+    "Enter old passphrase:", "Enter new passphrase (empty for no passphrase):"]) {
+    expect(secretPrompt(`$ passwd\n${prompt} `)).toBe(prompt);
+  }
+  for (const screen of ["New password policy:", "Enter same passphrase again? y/n:", "Current password strength:"]) {
+    expect(secretPrompt(screen)).toBeNull();
+  }
+});
