@@ -22,9 +22,9 @@ class FakeRecognition {
 function setup(initial = "") {
   const textarea = { value: initial, dispatchEvent() {} };
   const button = { classList: { toggle() {} }, setAttribute() {}, addEventListener(type, handler) { this.click = handler; } };
-  createSpeechButton({ button, textarea, Recognition: FakeRecognition });
+  const speech = createSpeechButton({ button, textarea, Recognition: FakeRecognition });
   button.click();
-  return { textarea, recognition: FakeRecognition.last };
+  return { textarea, recognition: FakeRecognition.last, speech, button };
 }
 
 test("a growing interim result replaces the previous one instead of piling up", () => {
@@ -108,4 +108,37 @@ test("a final is not taken back once the box was changed by hand after it", () =
   textarea.value += "!";
   recognition.sayFrom(1, ["안녕하세요", true], ["안녕하세요 반가워요", true]);
   assert.equal(textarea.value, "안녕하세요! 안녕하세요 반가워요");
+});
+
+// Sending clears the box and stops dictation, but the browser still hands over
+// what it heard last (Chrome sends the final result after stop()). Sent words
+// must not come back into the emptied box.
+test("words heard after the send cleared the box and stopped dictation stay out of it", () => {
+  const { textarea, recognition, speech } = setup();
+  recognition.say(["배포 고쳐줘", false]);
+  assert.equal(textarea.value, "배포 고쳐줘");
+  textarea.value = "";
+  speech.stop();
+  recognition.say(["배포 고쳐줘", true]);
+  assert.equal(textarea.value, "");
+  recognition.say(["배포", false]);
+  assert.equal(textarea.value, "");
+});
+
+test("stopping with the mic keeps the words shown once, not again when their final comes late", () => {
+  const { textarea, recognition, button } = setup();
+  recognition.say(["안녕하세요", false]);
+  button.click();
+  recognition.say(["안녕하세요", true]);
+  assert.equal(textarea.value, "안녕하세요");
+});
+
+test("a recognizer that ends after the stop does not start again", () => {
+  const { recognition, speech } = setup();
+  let starts = 0;
+  recognition.start = () => { starts += 1; };
+  speech.stop();
+  recognition.onend();
+  assert.equal(starts, 0);
+  assert.equal(speech.listening, false);
 });

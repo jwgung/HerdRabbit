@@ -47,14 +47,19 @@ function firstLine(text) {
 
 // `Current session: 16% used · resets Nov 11, 10:50am (Asia/Seoul)` and one
 // such line per week. The reset is kept in Claude's words: it names a day
-// without a year, in a zone it states.
+// without a year, in a zone it states. Claude Code 2.1.353 puts how far into
+// the window it is between the two (`· 3m of 5h`, `· day 5 of 7`), kept as
+// the meter's detail.
 export function parseClaudeUsage(text) {
   const meters = [];
-  for (const match of String(text).matchAll(/^Current ([^:\n]+):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets\s+([^\n]+))?$/gmu)) {
-    const [, name, percent, resets] = match;
+  for (const match of String(text).matchAll(/^Current ([^:\n]+):\s*(\d+(?:\.\d+)?)% used((?:\s*·[^\n]*)?)$/gmu)) {
+    const [, name, percent, rest] = match;
+    const at = rest.search(/·\s*resets\s+/u);
+    const resets = at === -1 ? null : rest.slice(at).replace(/^·\s*resets\s+/u, "").trim();
+    const detail = (at === -1 ? rest : rest.slice(0, at)).split("·").map((part) => part.trim()).filter(Boolean).join(" · ");
     const week = /^week\s*\(([^)]+)\)$/iu.exec(name.trim());
     const label = week ? `Week · ${week[1]}` : name.trim().replace(/^session$/iu, "Session").replace(/^week$/iu, "Week");
-    meters.push(meter(label, Number(percent), { resetsText: resets?.trim() || null }));
+    meters.push(meter(label, Number(percent), { resetsText: resets || null, detail: detail || null }));
   }
   if (meters.length === 0) throw new AiUsageError(firstLine(text) || "Claude Code did not say how much is used");
   const notes = [];
