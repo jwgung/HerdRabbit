@@ -73,6 +73,8 @@ async function main() {
     const result = await run(name);
     results.push(result);
     console.log(`${result.ok ? "ok  " : "FAIL"} ${name} (${(result.ms / 1000).toFixed(1)}s)`);
+    // What a check measured is shown though it passed.
+    if (result.ok) for (const line of result.tail.split("\n")) if (line.startsWith("timing ")) console.log(`    | ${line}`);
     if (!result.ok) console.log(`${result.timedOut ? `timed out after ${TIMEOUT_MS / 1000}s\n` : ""}${result.tail.replace(/^/gmu, "    | ")}`);
   }
   console.log("\nsummary");

@@ -37,6 +37,20 @@ export function isAttachPreamble(text) {
   return PREAMBLE_RE.test(text);
 }
 
+// How a refusal starts, after the mode switches: the end of herdr's teardown
+// (TEARDOWN below; its mode switches are taken for the preamble's), or its
+// words alone.
+const REFUSAL_STARTS = ["\x1b[0 q", "herdr:"];
+const LEADING_MODES_RE = /^(?:\x1b\[\?[\d;]+[hl]|[\r\n])*/u;
+
+// Whether an attach whose output so far is `text` may still turn out refused:
+// what follows its mode switches starts as a refusal does, as far as it goes.
+// A pane's screen starts with anything else, and herdr has then accepted.
+export function mayBeRefusal(text) {
+  const rest = text.replace(LEADING_MODES_RE, "");
+  return REFUSAL_STARTS.some((start) => rest.startsWith(start) || start.startsWith(rest));
+}
+
 // herdr 0.9's terminal teardown immediately before its own stderr diagnostic.
 const TEARDOWN = "\x1b[?1049l\x1b[?25h\x1b[0 q";
 const TAKEN = `${TEARDOWN}herdr: server shut down: terminal attach taken over`;

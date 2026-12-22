@@ -192,7 +192,8 @@ export function attachTerminalWebSocket({ server, authorizeUpgrade, authorizeMes
           owner = createHash("sha256").update(sessionOf(request, credentials)).digest("base64url");
           clearTimeout(authTimeout);
           // `ping`: this server answers { type: "ping" } with a pong.
-          send({ type: "ready", ping: true });
+          // `prepare`: it takes { type: "prepare" }.
+          send({ type: "ready", ping: true, ...(attachments ? { prepare: true } : {}) });
           return;
         }
         if (!valid()) return;
@@ -247,6 +248,8 @@ export function attachTerminalWebSocket({ server, authorizeUpgrade, authorizeMes
             });
           return;
         }
+        // A pane the page is about to attach: its terminal is looked up now.
+        if (message.type === "prepare") { attachments?.prepare(paneId(message.paneId)); return; }
         // A changed transcript is only announced; the page reads it over HTTP.
         if (message.type === "watch-conversation") {
           const id = paneId(message.paneId);

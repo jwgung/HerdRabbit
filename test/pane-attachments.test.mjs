@@ -41,7 +41,7 @@ function client(mode = "interact") {
   };
 }
 
-function setup({ terminals = ["term_1"], resolve } = {}) {
+function setup({ terminals = ["term_1"], resolve, options = {} } = {}) {
   const herdr = fakeHerdr();
   let lookups = 0;
   const resolveTerminal = resolve ?? (async () => {
@@ -50,7 +50,7 @@ function setup({ terminals = ["term_1"], resolve } = {}) {
   });
   const attachments = new PaneAttachments({
     resolveTerminal, spawnPty: herdr.spawnPty, log: () => {},
-    options: { holdMs: 5, heldRetryMs: 20, retryMs: 5, retryMaxMs: 10, relookupMs: 5, relookupForMs: 200, refusalExitMs: 50 },
+    options: { holdMs: 5, heldRetryMs: 20, retryMs: 5, retryMaxMs: 10, relookupMs: 5, relookupForMs: 200, refusalExitMs: 50, ...options },
   });
   return { herdr, attachments };
 }
@@ -552,5 +552,155 @@ test("a joiner whose arrival sends a batch that drops the last client behind is 
   assert.equal(desk.closed, 4002, "the client behind is dropped by the batch the joiner sent");
   assert.equal(herdr.spawns[0].killed, true, "and with nobody left the attachment closes");
   assert.deepEqual(phone.types(), ["pty-exit"], "the joiner joins nothing and hears the pane ended");
+  attachments.close();
+});
+
+test("a screen is let through at once; only what may be a refusal is held", async () => {
+  const { herdr, attachments } = setup({ options: { holdMs: 60_000 } });
+  const desk = client();
+  await attachments.attach(desk, "screen", { cols: 80, rows: 24 });
+  herdr.spawns[0].emit("\x1b[?1049h\x1b[?1000h");
+  assert.equal(desk.output(), "", "mode switches alone say nothing yet");
+  herdr.spawns[0].emit("\x1b[H$ ls");
+  assert.equal(desk.output(), "\x1b[?1049h\x1b[?1000h\x1b[H$ ls");
+  assert.ok(desk.types().includes("input-ready"));
+  await attachments.attach(desk, "refused", { cols: 80, rows: 24 });
+  desk.messages.length = 0;
+  for (const part of [HELD.slice(0, 16), HELD.slice(16, 40), HELD.slice(40)]) herdr.spawns[1].emit(part);
+  herdr.spawns[1].exit(1);
+  assert.deepEqual(desk.types(), ["attach-held"], "a refusal is not painted, however it is split");
+  attachments.close();
+});
+
+// What a pane's last client leaves: the attach itself, for options.lingerMs.
+const KEEPING = { options: { lingerMs: 40 } };
+async function opened(attachments, herdr, paneId, size = { cols: 80, rows: 24 }) {
+  const viewer = client();
+  await attachments.attach(viewer, paneId, size);
+  herdr.spawns.at(-1).emit("ready");
+  return viewer;
+}
+
+test("a pane opened again right after its last client left goes on with the same attach", async () => {
+  const { herdr, attachments } = setup(KEEPING);
+  const alone = await opened(attachments, herdr, "p");
+  attachments.detach(alone, "p");
+  assert.equal(herdr.spawns[0].killed, false);
+  herdr.spawns[0].emit(" and on");
+  const cell = client();
+  await attachments.attach(cell, "p", { cols: 40, rows: 12 });
+  await sleep(80);
+  assert.equal(herdr.spawns.length, 1);
+  assert.equal(herdr.spawns[0].killed, false, "joined, it is no longer about to end");
+  assert.equal(cell.output(), "ready and on", "the screen so far, with what came meanwhile");
+  assert.ok(cell.types().includes("input-ready"));
+  assert.deepEqual(herdr.spawns[0].sizes, [[40, 12]], "the pane takes the new screen's size");
+  assert.equal(attachments.input(cell, "p", "x"), true);
+  assert.ok(!alone.output().includes("and on"), "the client that left hears nothing more");
+  attachments.close();
+});
+
+test("an attach nobody comes back to ends after its time", async () => {
+  const { herdr, attachments } = setup(KEEPING);
+  attachments.detach(await opened(attachments, herdr, "p"), "p");
+  await sleep(80);
+  assert.equal(herdr.spawns[0].killed, true);
+  await attachments.attach(client(), "p", { cols: 80, rows: 24 });
+  assert.equal(herdr.spawns.length, 2);
+  attachments.close();
+});
+
+test("an attach not yet live, one another client holds, and a client dropped for falling behind keep nothing", async () => {
+  const { herdr, attachments } = setup(KEEPING);
+  const desk = client();
+  await attachments.attach(desk, "starting", { cols: 80, rows: 24 });
+  attachments.detach(desk, "starting");
+  assert.equal(herdr.spawns[0].killed, true);
+  await attachments.attach(desk, "held", { cols: 80, rows: 24 });
+  herdr.spawns[1].emit(HELD);
+  herdr.spawns[1].exit(1);
+  attachments.detach(desk, "held");
+  await sleep(40);
+  assert.equal(herdr.spawns.length, 2, "it is not tried again");
+  const slow = await opened(attachments, herdr, "slow");
+  slow.buffered = 2 * 1024 * 1024;
+  herdr.spawns[2].emit("more");
+  await sleep(30);
+  assert.equal(slow.closed, 4002);
+  assert.equal(herdr.spawns[2].killed, true);
+  attachments.close();
+});
+
+test("a client that keeps the pane's size does not take over a kept attach's grid", async () => {
+  const { herdr, attachments } = setup(KEEPING);
+  attachments.detach(await opened(attachments, herdr, "p"), "p");
+  const cell = client();
+  await attachments.attach(cell, "p", { cols: 40, rows: 12, keepSize: true });
+  assert.equal(herdr.spawns[0].killed, true);
+  assert.equal(herdr.spawns.length, 2);
+  assert.deepEqual([herdr.spawns[1].options.cols, herdr.spawns[1].options.rows], [120, 40], "it starts at the pane's own size");
+  attachments.close();
+});
+
+test("a kept attach whose beginning is gone from the replay is joined only at another size, which draws it all again", async () => {
+  for (const [cols, spawns] of [[80, 2], [40, 1]]) {
+    const { herdr, attachments } = setup(KEEPING);
+    const desk = await opened(attachments, herdr, "p");
+    herdr.spawns[0].emit("x".repeat(300 * 1024));
+    attachments.detach(desk, "p");
+    await attachments.attach(client(), "p", { cols, rows: 24 });
+    assert.equal(herdr.spawns.length, spawns, `${cols} columns`);
+    attachments.close();
+  }
+});
+
+test("a kept attach gives its place to a pane being opened", async () => {
+  const { herdr, attachments } = setup({ options: { lingerMs: 5_000, maxAttachments: 2 } });
+  attachments.detach(await opened(attachments, herdr, "a"), "a");
+  await opened(attachments, herdr, "b");
+  await opened(attachments, herdr, "c");
+  assert.deepEqual(herdr.spawns.map((pty) => pty.killed), [true, false, false]);
+  await assert.rejects(attachments.attach(client(), "d", { cols: 80, rows: 24 }), { code: "too_many_attachments" });
+  attachments.close();
+});
+
+test("a terminal looked up ahead serves one attach, for a while, and a failed look is made again", async () => {
+  let looks = 0;
+  let failing = false;
+  const { herdr, attachments } = setup({ options: { preparedMs: 30 }, resolve: async () => {
+    looks += 1;
+    if (failing) { failing = false; throw new Error("busy"); }
+    return { command: "herdr", args: ["terminal", "attach", "term_1"], env: {}, terminalId: "term_1" };
+  } });
+  const desk = client();
+  attachments.prepare("p");
+  attachments.prepare("p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.deepEqual([looks, herdr.spawns.length], [1, 1]);
+  attachments.prepare("p");
+  assert.equal(looks, 1, "an attached pane is not looked up");
+  attachments.detach(desk, "p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 2, "the look is used once");
+  attachments.detach(desk, "p");
+  attachments.prepare("p");
+  await sleep(60);
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 4, "one too old is not used");
+  attachments.detach(desk, "p");
+  failing = true;
+  attachments.prepare("p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 6);
+  assert.equal(herdr.spawns.length, 4);
+  attachments.close();
+});
+
+test("an attach sent again on the same socket only says the size", async () => {
+  const { herdr, attachments } = setup();
+  const desk = client();
+  await Promise.all([attachments.attach(desk, "p", { cols: 80, rows: 24 }), attachments.attach(desk, "p", { cols: 60, rows: 20 })]);
+  assert.equal(herdr.spawns.length, 1);
+  assert.deepEqual(herdr.spawns[0].sizes, [[60, 20]]);
   attachments.close();
 });

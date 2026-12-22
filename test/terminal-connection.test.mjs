@@ -66,7 +66,8 @@ test("an attached pane is attached again after a reconnect, and its traffic goes
   sockets[0].receive({ type: "pty-data", pane_id: "w1:p1", data: "x" });
   sockets[0].receive({ type: "attach-held", pane_id: "w1:p1" });
   assert.deepEqual(received, ["pty-data", "attach-held"]);
-  assert.deepEqual(sockets[0].sent.map(message => message.type), ["auth", "watch-statuses", "attach", "pty-input", "pty-ack"]);
+  assert.deepEqual(sockets[0].sent.map(message => message.type), ["auth", "attach", "watch-statuses", "pty-input", "pty-ack"],
+    "the attach goes right behind the sign-in, once");
   assert.equal(sockets[0].sent.find(message => message.type === "pty-input").data, "ls\r", "nothing typed before the socket was ready is sent late");
 
   sockets[0].close();
@@ -74,7 +75,7 @@ test("an attached pane is attached again after a reconnect, and its traffic goes
   sockets[1].open();
   sockets[1].receive({ type: "ready" });
   assert.equal(reconnects, 2);
-  assert.deepEqual(sockets[1].sent.map(message => message.type), ["auth", "watch-statuses", "attach"]);
+  assert.deepEqual(sockets[1].sent.map(message => message.type), ["auth", "attach", "watch-statuses"]);
   connection.detach("w1:p1");
   assert.equal(sockets[1].sent.at(-1).type, "detach");
   connection.pause();
@@ -106,8 +107,61 @@ test("a page back from the background connects again for the pane it still shows
   assert.equal(sockets.length, 2);
   sockets[1].open();
   sockets[1].receive({ type: "ready" });
-  assert.equal(sockets[1].sent.at(-1).type, "attach");
+  assert.deepEqual(sockets[1].sent.map(message => message.type), ["auth", "attach", "watch-statuses"]);
   connection.pause();
+});
+
+// A connection whose socket the test plays, and what it has sent.
+function played() {
+  const sockets = [];
+  class Socket {
+    static OPEN = 1;
+    readyState = 0;
+    bufferedAmount = 0;
+    sent = [];
+    constructor() { sockets.push(this); }
+    send(message) { this.sent.push(JSON.parse(message)); }
+    open() { this.readyState = 1; this.onopen(); }
+    receive(message) { this.onmessage({ data: JSON.stringify(message) }); }
+    close() { this.readyState = 3; }
+  }
+  const connection = terminalConnection({ WebSocketImpl: Socket, url: "ws://localhost/api/terminal",
+    credentials: () => ({ csrf: "write", launchToken: "launch" }), onOutput() {}, onDisconnect() {}, onAuthenticationRequired() {} });
+  const attaching = () => sockets[0].sent.filter(message => ["attach", "detach", "prepare"].includes(message.type))
+    .map(({ type, paneId, cols }) => [type, paneId, ...(cols ? [cols] : [])]);
+  return { sockets, connection, attaching };
+}
+
+test("what changed between the sign-in and the server's answer is told once the socket is ready", () => {
+  for (const [change, wanted, expected] of [
+    [connection => connection.attach("a", { cols: 40, rows: 12 }), ["a", 40], [["attach", "a", 80], ["attach", "a", 40]]],
+    [connection => connection.attach("b", { cols: 80, rows: 24 }), ["b", 80], [["attach", "a", 80], ["detach", "a"], ["attach", "b", 80]]],
+    [connection => connection.detach("a"), null, [["attach", "a", 80], ["detach", "a"]]],
+    [() => {}, ["a", 80], [["attach", "a", 80]]],
+  ]) {
+    const { sockets, connection, attaching } = played();
+    connection.onReconnect(() => { if (wanted) connection.attach(wanted[0], { cols: wanted[1], rows: wanted[1] === 40 ? 12 : 24 }); });
+    connection.attach("a", { cols: 80, rows: 24 });
+    sockets[0].open();
+    change(connection);
+    sockets[0].receive({ type: "ready", prepare: true });
+    assert.deepEqual(attaching(), expected);
+    connection.pause();
+  }
+});
+
+test("a pane about to be attached is named to a server that looks it up ahead, and only to one", () => {
+  for (const prepare of [true, false]) {
+    const { sockets, connection, attaching } = played();
+    connection.prepare("a");
+    assert.equal(sockets.length, 1, "the socket opens for it");
+    sockets[0].open();
+    sockets[0].receive({ type: "ready", prepare });
+    connection.attach("a", { cols: 80, rows: 24 });
+    connection.prepare("a");
+    assert.deepEqual(attaching(), [...(prepare ? [["prepare", "a"]] : []), ["attach", "a", 80]], "attached, there is nothing to prepare");
+    connection.pause();
+  }
 });
 
 test("a watched conversation is asked for on every socket, and only its changes are heard", async () => {

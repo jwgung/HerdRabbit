@@ -1,7 +1,7 @@
 // Ported from herdr-web-ui (MIT).
 import test from "node:test";
 import { expect } from "./fixtures/expect.mjs";
-import { AttachOutputTail, attachEnd, isAttachPreamble, isRefusing } from "../src/attach-output.mjs";
+import { AttachOutputTail, attachEnd, isAttachPreamble, isRefusing, mayBeRefusal } from "../src/attach-output.mjs";
 
 const teardown = "\x1b[?1049l\x1b[?25h\x1b[0 q";
 const diagnostic = "herdr: server shut down: terminal attach taken over\r\n";
@@ -53,4 +53,18 @@ test("tells the attach's mode switches from a screen", () => {
   expect(isAttachPreamble("\x1b[?1049h\x1b[?1000h\x1b[?100")).toBe(true);
   expect(isAttachPreamble("\x1b[?1049hready")).toBe(false);
   expect(isAttachPreamble(HERDR_0_9_3.held)).toBe(false);
+});
+
+test("tells what may still be a refusal from a pane's screen", () => {
+  for (const refusal of Object.values(HERDR_0_9_3)) {
+    // Cut inside its mode switches, it is still the preamble.
+    for (let cut = 0; cut <= refusal.length; cut++) {
+      const sofar = "\x1b[?1049h" + refusal.slice(0, cut);
+      expect(isAttachPreamble(sofar) || mayBeRefusal(sofar)).toBe(true);
+    }
+  }
+  expect(mayBeRefusal("herdr: terminal attach failed")).toBe(true);
+  for (const screen of ["\x1b[?1049h\x1b[?2026h\x1b[H\x1b[2J$ ", "\x1b[?1049hready", "\x1b[0m$ ", "$ herdr: terminal attach failed"]) {
+    expect(mayBeRefusal(screen)).toBe(false);
+  }
 });

@@ -236,6 +236,9 @@ export const GRID_MAX_FONT = 32;
 export const LAYOUT_MOTION_MS = 200;
 const LAYOUT_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 
+// How long a grid's sockets, opened ahead (expect()), wait for it to open.
+export const EXPECT_MS = 4_000;
+
 // A cell's header buttons: a press on them neither picks the cell up nor
 // moves the typing.
 const HEADER_CONTROLS = ".pane-grid-menu-slot, .pane-grid-expand, .pane-grid-lens";
@@ -635,15 +638,45 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
     }, true);
   }
 
+  const newConnection = () => terminalConnection({
+    credentials,
+    onOutput() {},
+    onDisconnect() {},
+    onAuthenticationRequired,
+  });
+
+  // Sockets opened for cells about to be made (expect()), by pane, until the
+  // cells take them or they are let go.
+  const spares = new Map();
+  let sparesTimer = null;
+  function dropSpares() {
+    clearTimeout(sparesTimer);
+    for (const connection of spares.values()) connection.pause();
+    spares.clear();
+  }
+
+  function connectionOf(cell) {
+    if (!cell.connection) {
+      cell.connection = spares.get(cell.paneId) ?? newConnection();
+      spares.delete(cell.paneId);
+    }
+    return cell.connection;
+  }
+
+  // While Herdr's layout is read, each cell's socket opens and signs in, and
+  // the server looks its terminal up, so it attaches as soon as the layout is
+  // there. Nothing is attached yet.
+  function warm(cell) {
+    if (paused || cell.attached || cell.warm) return;
+    cell.warm = true;
+    connectionOf(cell).prepare(cell.paneId);
+  }
+
   function attach(cell) {
     if (cell.attached) return;
+    cell.warm = false;
     if (!cell.terminal) {
-      cell.connection = terminalConnection({
-        credentials,
-        onOutput() {},
-        onDisconnect() {},
-        onAuthenticationRequired,
-      });
+      connectionOf(cell);
       cell.terminal = createAttachedTerminal({
         ...terminalOptions,
         host: cell.body,
@@ -657,6 +690,8 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
         // herdr's capability queries as typing.
         keepSize: !sizing(),
         quietReplies: true,
+        webglStartsLater: true,
+        webglGoesLater: true,
         ...(fit && !view ? { minCols: MIN_ATTACH_COLS, minRows: MIN_ATTACH_ROWS, resizeDelay: FIT_RESIZE_DELAY_MS } : {}),
         // A pinch on a cell that keeps its pane's size sizes the grid's text;
         // on one that sizes its pane, the terminal font.
@@ -684,6 +719,10 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
 
   // A cell that leaves or shrinks lets its pane and socket go.
   function detach(cell) {
+    if (cell.warm) {
+      cell.warm = false;
+      cell.connection.pause();
+    }
     if (!cell.attached) return;
     cell.attached = false;
     cell.terminal.show(null);
@@ -739,7 +778,10 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
       return;
     }
     if (cell.note.textContent.startsWith("This machine is offline")) cell.note.hidden = true;
-    if (root.classList.contains("is-waiting") || cell.node.hidden || tiny) detach(cell);
+    if (root.classList.contains("is-waiting")) {
+      if (cell.attached) detach(cell);
+      warm(cell);
+    } else if (cell.node.hidden || tiny) detach(cell);
     else attach(cell);
   }
 
@@ -823,7 +865,7 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
     node.tabIndex = 0;
     node.setAttribute("role", "group");
     const cell = { paneId, node, header, status, context, label, lensSwitch, chatButton, terminalButton, expand, body, chat, dockSlot, bannerSlot, hint, note,
-      menuSlot, menuKey: null, terminal: null, connection: null, attached: false,
+      menuSlot, menuKey: null, terminal: null, connection: null, attached: false, warm: false,
       box: null, place: null, zoomed: false, focused: false, roomy: false, font: null, watched: null,
       pane: null, lens: "terminal", chatRoomy: true };
     chatButton.addEventListener("click", () => {
@@ -884,6 +926,24 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
 
   return {
     get shown() { return !root.hidden; },
+    // The grid of `paneIds` may be opened any moment: each pane's socket opens
+    // and its terminal is looked up. Let go again if it is not in EXPECT_MS.
+    expect(paneIds) {
+      if (paused) return;
+      clearTimeout(sparesTimer);
+      sparesTimer = setTimeout(dropSpares, EXPECT_MS);
+      for (const [paneId, connection] of spares) {
+        if (paneIds.includes(paneId)) continue;
+        connection.pause();
+        spares.delete(paneId);
+      }
+      for (const paneId of paneIds) {
+        if (spares.has(paneId) || cells.has(paneId)) continue;
+        const connection = newConnection();
+        spares.set(paneId, connection);
+        connection.prepare(paneId);
+      }
+    },
     // Whether `paneId`'s cell is on screen: laid out as Herdr has it and not
     // hidden behind another pane's zoom.
     showsPane(paneId) {
@@ -1068,7 +1128,11 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
     // Every cell's socket closes; each keeps its pane, to attach on resume().
     pause() {
       paused = true;
-      for (const cell of cells.values()) if (cell.attached) cell.connection.pause();
+      dropSpares();
+      for (const cell of cells.values()) {
+        cell.warm = false;
+        cell.connection?.pause();
+      }
     },
     // Connects every cell that has a pane again (a socket closed by pause() or
     // by a sign-out), which attaches its pane anew.

@@ -319,6 +319,32 @@ test("the password check reads the pane's unwrapped lines, so a prompt the termi
   assert.deepEqual(reads[0], { lines: 4, format: "text" });
 });
 
+test("a pane is looked up ahead and attached right behind the sign-in, but nothing is done for a sign-in refused", async context => {
+  const lookups = [];
+  const spawned = [];
+  const attachments = new PaneAttachments({
+    log: () => {},
+    options: { holdMs: 5 },
+    resolveTerminal: async (paneId) => { lookups.push(paneId); return { command: "herdr", args: ["terminal", "attach", paneId], env: {}, terminalId: paneId }; },
+    spawnPty: options => { spawned.push(options.args[2]); return { exited: Promise.resolve(), write() {}, resize() {}, pause() {}, resume() {}, kill() {} }; },
+  });
+  context.after(() => attachments.close());
+  const app = await fixture(context, {}, { attachments });
+  const refused = await app.connect({ type: "auth", csrf: "wrong", launchToken: "launch" });
+  refused.send({ type: "attach", paneId: "refused", cols: 80, rows: 24 });
+  refused.send({ type: "prepare", paneId: "refused" });
+  await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(lookups, []);
+  const client = await app.connect();
+  client.send({ type: "prepare", paneId: "w1:p1" });
+  assert.equal((await client.wait(message => message.type === "ready")).prepare, true);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual([lookups, spawned], [["w1:p1"], []], "looked up, not attached");
+  client.send({ type: "attach", paneId: "w1:p1", cols: 80, rows: 24 });
+  await client.wait(message => message.type === "pane-geometry" && message.owner);
+  assert.deepEqual([lookups, spawned], [["w1:p1"], ["w1:p1"]], "the attach takes that lookup");
+});
+
 test("one socket keeps only a few panes attached at once", async context => {
   const attachments = new PaneAttachments({
     log: () => {},

@@ -161,6 +161,38 @@ function returnWebglContext() {
   }
 }
 
+// Starting WebGL (a context, its shaders, its glyph texture) and letting it go
+// hold the page up, some tens of milliseconds a terminal or far more on a slow
+// GPU. A split opens with the DOM renderer drawing its cells, and what WebGL
+// needs runs through this queue: once nothing was added for RENDERER_SETTLE_MS,
+// one job at a time, each in an idle moment. The clocks are parameters so a
+// test can drive them.
+export const RENDERER_SETTLE_MS = 300;
+export function createIdleQueue({ settleMs = RENDERER_SETTLE_MS, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(id),
+  idle = (fn) => (typeof requestIdleCallback === "function" ? requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 50)) } = {}) {
+  const jobs = [];
+  let timer = null;
+  let running = false;
+  const next = () => {
+    timer = null;
+    running = true;
+    idle(() => {
+      const job = jobs.shift();
+      try { job?.(); } finally {
+        running = jobs.length > 0;
+        if (running) next();
+      }
+    });
+  };
+  return (job) => {
+    jobs.push(job);
+    if (running) return;
+    clearTimer(timer);
+    timer = setTimer(next, settleMs);
+  };
+}
+const rendererQueue = createIdleQueue();
+
 // How often the screen is scanned for links and find marks at most. Every
 // rendered frame of a streaming pane used to scan the whole screen.
 const LINK_SCAN_INTERVAL_MS = 250;
@@ -200,7 +232,8 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   onWebLink = (uri) => window.open(uri, "_blank", "noopener,noreferrer"),
   isLinkablePath = () => false, onPath = () => {}, onFontSizeChange = () => {}, onRetry = () => {},
   onCopy = () => {}, onViewMoved = () => {}, keepSize = false, quietReplies = keepSize,
-  minCols = 1, minRows = 1, resizeDelay = RESIZE_DEBOUNCE_MS, renderer = "auto" }) {
+  minCols = 1, minRows = 1, resizeDelay = RESIZE_DEBOUNCE_MS, renderer = "auto",
+  webglStartsLater = false, webglGoesLater = false, later = rendererQueue }) {
   const { Terminal, FitAddon, UnicodeGraphemesAddon, WebglAddon } = xterm;
   let term = null;
   // The finger scroll; a glide stops when the pane changes or goes away.
@@ -248,6 +281,9 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   let webglLosses = 0;
   let webglRetry = null;
   let webglBroken = false;
+  // Asked of the queue (`later`) and not done yet: starting WebGL, letting it go.
+  let webglStarting = false;
+  let webglGoing = false;
 
   function create() {
     term = new Terminal({
@@ -523,7 +559,17 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   // Draws with WebGL when it may, from the first time the terminal is shown
   // at a size (a renderer made for a hidden frame measures nothing). Anything
   // that stops it leaves the DOM renderer xterm made in open() drawing.
+  // With `webglStartsLater` the DOM renderer draws first: WebGL starts from
+  // the queue, once the pane's first output is drawn.
   function useWebgl() {
+    if (webglStartsLater) {
+      if (webglStarting || !drawn || webgl) return;
+      webglStarting = true;
+      later(() => { webglStarting = false; startWebgl(); });
+    } else startWebgl();
+  }
+
+  function startWebgl() {
     if (disposed || !term || webgl || webglBroken || renderer === "dom" || typeof WebglAddon !== "function") return;
     if (webglLosses >= MAX_WEBGL_LOSSES || webglRetry !== null) return;
     if (host.hidden || host.clientWidth === 0 || host.clientHeight === 0 || host.ownerDocument.hidden) return;
@@ -563,9 +609,9 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   // Any other counts towards MAX_WEBGL_LOSSES.
   function loseWebgl(addon) {
     if (webgl !== addon) return;
-    if (host.ownerDocument.hidden) { dropWebgl(); return; }
+    if (host.ownerDocument.hidden) { dropWebgl({ now: true }); return; }
     webglLosses += 1;
-    dropWebgl();
+    dropWebgl({ now: true });
     if (webglLosses < MAX_WEBGL_LOSSES) {
       webglRetry = setTimeout(() => { webglRetry = null; useWebgl(); }, WEBGL_RETRY_MS);
     }
@@ -582,8 +628,16 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
   // pane put away) gives its WebGL context back this way too, so it does not
   // hold one of the page's MAX_WEBGL_TERMINALS; that is not a loss, and it
   // draws with WebGL again once shown.
-  function dropWebgl() {
+  // With `webglGoesLater` a terminal put away keeps it until the queue gets to
+  // it, and for good when it is shown again before that.
+  function dropWebgl({ now = !webglGoesLater } = {}) {
     if (!webgl) return;
+    if (!now) {
+      if (webglGoing) return;
+      webglGoing = true;
+      later(() => { webglGoing = false; if (!disposed && host.hidden) dropWebgl({ now: true }); });
+      return;
+    }
     const addon = webgl;
     webgl = null;
     try { addon.dispose(); } catch (error) { console.warn("The WebGL renderer did not let go cleanly.", error); }
@@ -727,7 +781,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
         writesInFlight += 1;
         term.write(message.data, () => {
           writesInFlight -= 1;
-          if (stream === generation) drawn = true;
+          if (stream === generation) firstDrawn();
           // Drawn after the page moved on to another pane or socket: that credit is not owed.
           if (message.flow && stream === generation) connection.acknowledge(message.pane_id, message.flow.stream_id, message.flow.offset);
         });
@@ -839,6 +893,12 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     }
   }
 
+  function firstDrawn() {
+    if (drawn) return;
+    drawn = true;
+    if (webglStartsLater) useWebgl();
+  }
+
   function drawFrame(frame) {
     heldFrame = frame;
     drawHeldFrame();
@@ -853,7 +913,7 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
     writesInFlight += 1;
     term.write(frame, () => {
       writesInFlight -= 1;
-      if (stream === generation) drawn = true;
+      if (stream === generation) firstDrawn();
       drawingFrame = false;
       if (mirrored) drawHeldFrame();
     });
@@ -1016,8 +1076,14 @@ export function createAttachedTerminal({ host, connection, xterm, fontSize, onFa
       webglRetry = null;
       // xterm disposes the addon with the terminal; only this page's count of it goes here.
       webglWaiting.delete(useWebgl);
-      if (webgl) { webgl = null; returnWebglContext(); }
-      disposeTerminal(term);
+      const gone = term;
+      const letGo = () => disposeTerminal(gone);
+      if (webgl) {
+        webgl = null;
+        // Counted until it is really gone.
+        const withContext = () => { letGo(); returnWebglContext(); };
+        if (webglGoesLater) later(withContext); else { returnWebglContext(); letGo(); }
+      } else letGo();
       term = null;
       fit = null;
     },

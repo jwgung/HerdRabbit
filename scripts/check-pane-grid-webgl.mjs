@@ -93,9 +93,10 @@ try {
   await page.locator('.pane-button[data-pane-id="w1:p20"]').click();
   await terminalHolds(page, "#terminal-xterm", "pane w1:p20");
   await page.waitForFunction(() => document.querySelector("#terminal-xterm").dataset.terminalRenderer === "webgl", null, { timeout: 10_000 });
+  // They go one at a time, in idle moments, so that leaving does not wait for them.
+  await page.waitForFunction(() => document.querySelectorAll('.pane-grid [data-terminal-renderer="webgl"]').length === 0, null, { timeout: 10_000 });
   seen = await renderers();
   assert.equal(seen.hiddenWebgl, 0, "no hidden cell holds a context");
-  assert.equal(await page.locator('.pane-grid [data-terminal-renderer="webgl"]').count(), 0);
 
   // Back to the grid: the cells take them again, as many as before.
   await openGrid();

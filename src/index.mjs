@@ -15,7 +15,7 @@ import { serveLocked } from "./locked-server.mjs";
 import { FileStore } from "./file-store.mjs";
 import { MultiServerClient } from "./multi-server-client.mjs";
 import { countLegacyMachines } from "./legacy-machines.mjs";
-import { PaneAttachments, loadNodePty, nodePtySpawner } from "./pane-attachments.mjs";
+import { ATTACH_LINGER_MS, PaneAttachments, loadNodePty, nodePtySpawner } from "./pane-attachments.mjs";
 import { AiAccounts, runningAgentsIn } from "./ai-accounts.mjs";
 import { AiUsage, defaultUsageReaders } from "./ai-usage.mjs";
 import { MIN_HERDR_VERSION, herdrVersionSupported, readHerdrVersion } from "./herdr-version.mjs";
@@ -204,6 +204,7 @@ const attachments = new PaneAttachments({
     return target;
   },
   spawnPty: routedSpawner(localPty),
+  options: { lingerMs: ATTACH_LINGER_MS },
 });
 // Settings → PCs → "Let other PCs connect": installed as a Herdr plugin, the
 // plugin's .env is changed and Herdr restarts the plugin to take it up. The
