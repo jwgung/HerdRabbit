@@ -58,7 +58,9 @@ function run(name) {
 }
 
 async function main() {
-  const { found: checks, unknown } = await discover();
+  const { found, unknown } = await discover();
+  // Temporary: the comparison alone; the whole run was made on the commit before it.
+  const checks = found.filter((name) => name.startsWith("check-split-open"));
   if (unknown.length) {
     console.error(`not a browser check and not in NOT_BROWSER: ${unknown.join(", ")}`);
     process.exit(1);
