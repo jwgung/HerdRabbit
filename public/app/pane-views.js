@@ -163,7 +163,7 @@ export function createPaneViews(deps) {
   // is now when its read answers.
   const PANE_LAYOUT_MAX_AGE_MS = 3_000;
   const MAX_KNOWN_LAYOUTS = 32;
-  const paneLayout = { key: "", tabId: null, layout: undefined, at: 0, loadingKey: null, reads: 0, latest: new Map(), known: new Map() };
+  const paneLayout = { key: "", tabId: null, layout: undefined, at: 0, loadingKey: null, reads: 0, latest: new Map(), known: new Map(), ahead: new Map() };
 
   function paneLayoutFor(tabId) {
     const paneIds = panesOfTab(tabId).map((pane) => idOf(pane, "pane_id", "id"));
@@ -172,8 +172,7 @@ export function createPaneViews(deps) {
       paneLayout.loadingKey = key;
       const read = ++paneLayout.reads;
       paneLayout.latest.set(key, read);
-      paneCalls.layout(paneIds[0])
-        .then((payload) => payload?.layout ?? null, () => null)
+      (paneLayout.ahead.get(key) ?? readLayout(paneIds[0]))
         .then((layout) => {
           if (paneLayout.latest.get(key) !== read) return;
           paneLayout.latest.delete(key);
@@ -194,6 +193,23 @@ export function createPaneViews(deps) {
     return paneLayout.tabId === tabId ? paneLayout.layout : paneLayout.known.get(key);
   }
 
+  const readLayout = (paneId) => paneCalls.layout(paneId).then((payload) => payload?.layout ?? null, () => null);
+
+  // Reads the layout of a tab about to be opened, for paneLayoutFor to find.
+  function readLayoutAhead(tabId) {
+    const paneIds = panesOfTab(tabId).map((pane) => idOf(pane, "pane_id", "id"));
+    const key = `${tabId}|${paneIds.join(",")}`;
+    if (paneLayout.known.has(key) || paneLayout.ahead.has(key) || paneLayout.loadingKey === key) return;
+    const read = readLayout(paneIds[0]);
+    paneLayout.ahead.set(key, read);
+    void read.then((layout) => {
+      // Forgotten meanwhile (a split, a zoom): it may show the tab as it was.
+      if (paneLayout.ahead.get(key) !== read) return;
+      paneLayout.ahead.delete(key);
+      if (!paneLayout.known.has(key)) rememberLayout(key, layout);
+    });
+  }
+
   function rememberLayout(key, layout) {
     paneLayout.known.delete(key);
     if (!layout) return;
@@ -204,6 +220,7 @@ export function createPaneViews(deps) {
   function forgetPaneLayout() {
     paneLayout.latest.clear();
     paneLayout.known.clear();
+    paneLayout.ahead.clear();
     paneLayout.loadingKey = null;
     paneLayout.at = 0;
     paneLayout.key = "";
@@ -1010,6 +1027,57 @@ export function createPaneViews(deps) {
     selectPane(paneId, { view: "solo" });
     closeMobileSidebar();
   }
+
+  // --- A split about to be opened -------------------------------------------
+  // A mouse resting on what opens a split, or any press on it, says the split
+  // is likely next: its layout is read, its cells' sockets open and the
+  // server looks their terminals up, so the click has only the attaches left.
+  // Nothing in Herdr is touched, and what is not used is let go (pane-grid.js,
+  // expect()).
+  const HOVER_MS = 60;
+  let hovered = null;
+  let hoverTimer = null;
+
+  // The split `target` opens: { tabId } for a Herdr tab's grid, { tree } for a view split; or null.
+  function splitOpenedBy(target) {
+    if (!desktopMedia.matches || !state.authenticated) return null;
+    const row = target.closest?.(".split-session-button, .pane-button[data-pane-id], #grid-back, #view-back");
+    if (!row) return null;
+    if (row === elements.viewBack) return viewSplit.tree ? { row, tree: viewSplit.tree } : null;
+    if (row.dataset.paneId) {
+      const tree = viewTiles(viewSplit.tree).includes(row.dataset.paneId) ? viewSplit.tree
+        : splitWithPane(viewSplits.list, row.dataset.paneId)?.tree;
+      return tree ? { row, tree } : null;
+    }
+    const tabId = row === elements.gridBack ? selectedSplitTabId() : row.dataset.tabId;
+    const tabPanes = tabId ? panesOfTab(tabId) : [];
+    return tabPanes.length > 1 && canLayOut(tabPanes[0]) ? { row, tabId } : null;
+  }
+
+  function expectSplit({ tabId, tree }) {
+    if (tree) {
+      const { panes, servers } = snapshotRecords();
+      viewGrid.expect(viewTiles(tree).filter((paneId) => paneId !== PICK_TILE && !paneMachineOffline(paneId, servers) &&
+        panes.some((pane) => idOf(pane, "pane_id", "id") === paneId)));
+      return;
+    }
+    readLayoutAhead(tabId);
+    paneGrid.expect(panesOfTab(tabId).map((pane) => idOf(pane, "pane_id", "id")));
+  }
+
+  document.addEventListener("pointerover", (event) => {
+    if (event.pointerType !== "mouse") return;
+    const split = splitOpenedBy(event.target);
+    if (split?.row === hovered) return;
+    clearTimeout(hoverTimer);
+    hovered = split?.row ?? null;
+    if (split) hoverTimer = setTimeout(() => { if (split.row.isConnected && !document.hidden) expectSplit(split); }, HOVER_MS);
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    const split = splitOpenedBy(event.target);
+    if (split) expectSplit(split);
+  }, { capture: true });
 
   elements.gridBack.addEventListener("click", () => {
     const tabId = selectedSplitTabId();

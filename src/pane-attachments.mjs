@@ -37,6 +37,8 @@ export const ATTACH_DEFAULTS = Object.freeze({
   // each lookup runs herdr a few times.
   relookupMs: 100,
   relookupMaxMs: 1_000,
+  // How long a terminal looked up ahead of its attach (prepare) is good for.
+  preparedMs: 5_000,
   // Each attachment is a process and a pty: a page shows one pane at a time,
   // so this is many browsers' worth.
   maxAttachments: 32,
@@ -121,6 +123,8 @@ export class PaneAttachments {
   // not close the attachment another is about to join.
   #waiting = new Map();
   #retiring = new Map();
+  // Terminals looked up ahead, by pane: { lookup, timer } (see prepare).
+  #prepared = new Map();
   #windows = new WeakMap();
   #stopped = false;
 
@@ -161,8 +165,11 @@ export class PaneAttachments {
       if (this.#attachments.get(paneId) !== attachment) client.send({ type: "pty-exit", pane_id: paneId, code: null });
       return;
     }
-    // Attaching twice must not replay the screen twice.
-    if (attachment.clients.has(client)) return;
+    // Attaching twice must not replay the screen twice: the second only says its size.
+    if (attachment.clients.has(client)) {
+      if (!observing) this.resize(client, paneId, cols, rows);
+      return;
+    }
     // A batch still gathering goes to the clients already here first: the
     // joiner gets those bytes in its replay, never in the batch as well.
     attachment.output?.flush();
@@ -188,6 +195,29 @@ export class PaneAttachments {
     // until another screen opens the pane or types into it.
     attachment.sizes.set(client, { cols, rows });
     this.#own(paneId, client);
+  }
+
+  // A client is about to open the pane: its terminal is looked up now, so the
+  // attach that follows starts at once. Only asks herdr where the pane is: the
+  // pane itself is not touched. A lookup that fails, or an attach that does not
+  // come within options.preparedMs, is as if this was not asked.
+  prepare(paneId) {
+    if (this.#stopped || this.#attachments.has(paneId) || this.#pending.has(paneId) || this.#prepared.has(paneId)) return;
+    if (this.#prepared.size >= this.options.maxAttachments) return;
+    const lookup = Promise.resolve().then(() => this.resolveTerminal(paneId));
+    lookup.catch(() => {});
+    const timer = setTimeout(() => this.#prepared.delete(paneId), this.options.preparedMs);
+    timer.unref?.();
+    this.#prepared.set(paneId, { lookup, timer });
+  }
+
+  // The pane's terminal: as looked up ahead, else (or should that have failed) now.
+  #lookUp(paneId) {
+    const prepared = this.#prepared.get(paneId);
+    if (!prepared) return this.resolveTerminal(paneId);
+    clearTimeout(prepared.timer);
+    this.#prepared.delete(paneId);
+    return prepared.lookup.catch(() => this.resolveTerminal(paneId));
   }
 
   // `keep: false` ends the attach at once when this was its last client.
@@ -284,6 +314,8 @@ export class PaneAttachments {
 
   close() {
     this.#stopped = true;
+    for (const { timer } of this.#prepared.values()) clearTimeout(timer);
+    this.#prepared.clear();
     for (const paneId of [...this.#attachments.keys()]) this.#close(paneId);
   }
 
@@ -435,7 +467,7 @@ export class PaneAttachments {
 
   async #spawn(paneId, cols, rows, observing) {
     await this.#retiring.get(paneId);
-    const target = await this.resolveTerminal(paneId);
+    const target = await this.#lookUp(paneId);
     if (this.#stopped) throw new Error("The server is stopping");
     // An observer's attach starts at the pane's own grid, not at a phone's viewport.
     const attachment = {

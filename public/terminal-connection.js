@@ -53,6 +53,15 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
   let nextPing = 0;
   // The pane whose attached terminal this page shows, attached again after a reconnect.
   let attached = null;
+  // The attach message it wants, sent right behind the sign-in on a socket
+  // that opens, rather than a round trip later when the server says it is
+  // ready; `early` is that message once sent, so it is not sent twice.
+  let attachWanted = null;
+  let early = null;
+  // Panes about to be attached here (see prepare), told to a server that
+  // looks their terminals up ahead.
+  let preparing = null;
+  let prepares = false;
   // Kept open with nothing attached or watched: a grid's cells have sockets of
   // their own, and the composer, the keys and the statuses still need this one.
   let held = false;
@@ -187,7 +196,13 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
     const current = new WebSocketImpl(url);
     socket = current;
     setConnectionState("connecting");
-    current.onopen = () => current.send(JSON.stringify({ type: "auth", ...credentials() }));
+    early = null;
+    current.onopen = () => {
+      current.send(JSON.stringify({ type: "auth", ...credentials() }));
+      if (!attachWanted) return;
+      early = attachWanted;
+      current.send(JSON.stringify(early));
+    };
     current.onmessage = ({ data }) => {
       if (socket !== current) return;
       try {
@@ -198,6 +213,7 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
           snapshot = null;
           // A server that answers pings says so; an older one is not asked.
           pings = message.ping === true;
+          prepares = message.prepare === true;
           stopHeartbeat();
           if (pings) heartbeat = setInterval(() => probe(), pingIntervalMs);
           setConnectionState("ready", { failed: false });
@@ -207,6 +223,11 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
           for (const paneId of conversations) transmit({ type: "watch-conversation", paneId });
           for (const paneId of prompts) transmit({ type: "watch-prompt", paneId });
           for (const listener of reconnectListeners) listener();
+          // Sent behind the sign-in, and let go before the socket was ready.
+          if (early && attached !== early.paneId) transmit({ type: "detach", paneId: early.paneId });
+          early = null;
+          if (preparing && prepares) transmit({ type: "prepare", paneId: preparing });
+          preparing = null;
           sendQueued();
         } else if (message.type === "pong") {
           clearTimeout(pongTimer);
@@ -319,11 +340,27 @@ export function terminalConnection({ credentials, onOutput, onDisconnect, onAuth
     attach(paneId, { cols, rows, keepSize = false }) {
       attached = paneId;
       suspended = false;
-      transmitIfReady({ type: "attach", paneId, cols, rows, ...(keepSize ? { keepSize: true } : {}) });
+      preparing = null;
+      attachWanted = { type: "attach", paneId, cols, rows, ...(keepSize ? { keepSize: true } : {}) };
+      connect();
+      // Sent once the socket is ready, unless it went behind the sign-in.
+      if (!ready) return;
+      const sent = early;
+      early = null;
+      if (sent && sent.paneId !== paneId) transmitIfReady({ type: "detach", paneId: sent.paneId });
+      if (JSON.stringify(sent) !== JSON.stringify(attachWanted)) transmitIfReady(attachWanted);
+    },
+    // Opens the socket for a pane about to be attached on it, and has the
+    // server look its terminal up meanwhile. The pane itself is not touched.
+    prepare(paneId) {
+      if (suspended || attached) return;
+      held = true;
+      if (!ready) preparing = paneId;
+      else if (prepares) transmitIfReady({ type: "prepare", paneId });
       connect();
     },
     detach(paneId) {
-      if (attached === paneId) attached = null;
+      if (attached === paneId) attached = attachWanted = null;
       transmitIfReady({ type: "detach", paneId });
     },
     // Opens the socket, and keeps it open, though nothing is attached or watched.

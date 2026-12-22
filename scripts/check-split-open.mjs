@@ -4,12 +4,16 @@
 // has, and so do the cells of a grid gone back to at once. While Herdr's
 // layout is read, the cells' sockets sign in but attach nothing; a tab opened
 // again is drawn from its last layout before the new read answers, and moves
-// to the new one after. Prints how long each opening took until every cell
-// showed its pane; the times are the machine's and are not checked.
+// to the new one after. A mouse resting on the split's row opens the cells'
+// sockets and has their terminals looked up, attaches nothing, and lets them go
+// when no click comes; a click then attaches on them. Prints how long each opening took until every cell
+// showed its pane, the press's own work (`handler`) and the first frame with
+// the cells in it (`frame`); the times are the machine's and are not checked.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createHerdrHttpServer } from "../src/http-server.mjs";
 import { ATTACH_LINGER_MS, PaneAttachments } from "../src/pane-attachments.mjs";
+import { EXPECT_MS } from "../public/pane-grid.js";
 import { probeTerminals, terminalHolds } from "./terminal-probe.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 
@@ -48,10 +52,12 @@ const herdr = {
 };
 // The panes attached so far, one entry per `herdr terminal attach`.
 const spawned = [];
+const lookedUp = [];
 const attachments = new PaneAttachments({
   log: () => {},
   options: { lingerMs: ATTACH_LINGER_MS },
   resolveTerminal: async (paneId) => {
+    lookedUp.push(paneId);
     await delay(CLI_MS);
     const rect = rects.get(paneId);
     return { command: "herdr", args: ["terminal", "attach", `term_${paneId}`], env: {}, terminalId: `term_${paneId}`, cols: rect.width, rows: rect.height };
@@ -102,8 +108,11 @@ try {
   const timedOpen = () => page.evaluate((wanted) => new Promise((resolve) => {
     const began = performance.now();
     document.querySelector('.split-session-button[data-tab-id="w1:t1"]').click();
+    const handler = Math.round(performance.now() - began);
+    let frame = null;
     const look = () => {
-      if (wanted.every((id) => window.__terminalText(`.pane-grid-cell[data-pane-id="${id}"]`)?.includes(`pane ${id}`))) resolve(Math.round(performance.now() - began));
+      if (frame === null && document.querySelector(".pane-grid:not([hidden]) .pane-grid-cell")) frame = Math.round(performance.now() - began);
+      if (wanted.every((id) => window.__terminalText(`.pane-grid-cell[data-pane-id="${id}"]`)?.includes(`pane ${id}`))) resolve({ handler, frame, all: Math.round(performance.now() - began) });
       else requestAnimationFrame(look);
     };
     look();
@@ -160,6 +169,31 @@ try {
     return Math.abs(document.querySelector(selector).getBoundingClientRect().width / board.width - 0.75) < 0.02;
   }, cell("w1:p1"));
 
+  // A mouse resting on the row: everything but the attaches.
+  await alone("w1:p9");
+  await page.waitForTimeout(ATTACH_LINGER_MS + 500);
+  const rest = async () => {
+    const before = { sockets: sockets.length, lookedUp: lookedUp.length, spawned: spawned.length };
+    await row.hover();
+    await until(() => sockets.slice(before.sockets).filter((socket) => socket.ready).length === ids.length, "a socket opens for each cell");
+    await until(() => lookedUp.length === before.lookedUp + ids.length, "each terminal is looked up");
+    assert.equal(spawned.length, before.spawned, "nothing is attached for a mouse passing");
+    return before;
+  };
+  let before = await rest();
+  await page.locator("#terminal-xterm").hover();
+  await page.waitForTimeout(EXPECT_MS);
+  await until(() => sockets.slice(before.sockets).every((socket) => socket.closed), "without a click the sockets are let go");
+  assert.equal(spawned.length, before.spawned);
+  await page.waitForTimeout(1_500);
+  before = await rest();
+  await row.click();
+  await cellsShow();
+  assert.equal(sockets.length, before.sockets + ids.length, "the cells take the sockets opened for them");
+  assert.equal(lookedUp.length, before.lookedUp + ids.length, "and the terminals looked up");
+  assert.equal(spawned.length, before.spawned + ids.length);
+  await alone("w1:p9");
+
   // The times, on a page that has opened nothing yet.
   await page.waitForTimeout(ATTACH_LINGER_MS + 500);
   await page.goto(`${url}/?pane=${encodeURIComponent("w1:p1")}`);
@@ -171,8 +205,13 @@ try {
   await alone("w1:p9");
   await page.waitForTimeout(ATTACH_LINGER_MS + 500);
   const later = await timedOpen();
+  await alone("w1:p9");
+  await page.waitForTimeout(ATTACH_LINGER_MS + 500);
+  await row.hover();
+  await page.waitForTimeout(300);
+  const rested = await timedOpen();
   assert.deepEqual(errors, []);
-  console.log(`split open check passed; ms until all ${ids.length} cells show: first ${first}, straight back ${back}, later ${later}`);
+  console.log(`split open check passed; ms until all ${ids.length} cells show`, { first, straightBack: back, later, rested });
 } finally {
   await browser.close();
   attachments.close();

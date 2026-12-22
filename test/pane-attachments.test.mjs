@@ -663,3 +663,44 @@ test("a kept attach gives its place to a pane being opened", async () => {
   await assert.rejects(attachments.attach(client(), "d", { cols: 80, rows: 24 }), { code: "too_many_attachments" });
   attachments.close();
 });
+
+test("a terminal looked up ahead serves one attach, for a while, and a failed look is made again", async () => {
+  let looks = 0;
+  let failing = false;
+  const { herdr, attachments } = setup({ options: { preparedMs: 30 }, resolve: async () => {
+    looks += 1;
+    if (failing) { failing = false; throw new Error("busy"); }
+    return { command: "herdr", args: ["terminal", "attach", "term_1"], env: {}, terminalId: "term_1" };
+  } });
+  const desk = client();
+  attachments.prepare("p");
+  attachments.prepare("p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.deepEqual([looks, herdr.spawns.length], [1, 1]);
+  attachments.prepare("p");
+  assert.equal(looks, 1, "an attached pane is not looked up");
+  attachments.detach(desk, "p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 2, "the look is used once");
+  attachments.detach(desk, "p");
+  attachments.prepare("p");
+  await sleep(60);
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 4, "one too old is not used");
+  attachments.detach(desk, "p");
+  failing = true;
+  attachments.prepare("p");
+  await attachments.attach(desk, "p", { cols: 80, rows: 24 });
+  assert.equal(looks, 6);
+  assert.equal(herdr.spawns.length, 4);
+  attachments.close();
+});
+
+test("an attach sent again on the same socket only says the size", async () => {
+  const { herdr, attachments } = setup();
+  const desk = client();
+  await Promise.all([attachments.attach(desk, "p", { cols: 80, rows: 24 }), attachments.attach(desk, "p", { cols: 60, rows: 20 })]);
+  assert.equal(herdr.spawns.length, 1);
+  assert.deepEqual(herdr.spawns[0].sizes, [[60, 20]]);
+  attachments.close();
+});
