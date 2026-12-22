@@ -299,15 +299,16 @@ function icon(path, { box = "0 0 24 24", className = null } = {}) {
 // `menuFor(pane, zoomed)` builds a cell's ⋯ menu; `onSelect(paneId)` hears a
 // cell focused, `onExpand(paneId)` the cell opened alone, `onUnzoom(paneId)`
 // the zoom undone, `onChatPress(paneId)` a click in a Chat cell that was not
-// on one of its controls nor a text selection (the composer takes the typing).
+// on one of its controls nor a text selection (the composer takes the typing),
+// `onTypingLost()` that keys pressed in a cell did not reach its pane.
 // `manualFont` is the text size the user chose for a grid without `fit` (null:
 // the largest that fits the stage); `onFontChange(manualFont)` hears it change.
 // A grid with `fit` reads at `fontSize`, which a pinch on a cell changes
 // through `terminalOptions.onFontSizeChange`.
 // `mode: "view"` is this window's own view split (view-split.js) rather than a
 // Herdr tab: the same cells, placed by the same math from its layoutRects,
-// each header naming its pane's project too (`context`), and every tile a
-// terminal (its rects are the browser's, never too small to read).
+// each header naming its pane's project too (`context`), and every tile
+// sizing its pane to itself.
 // `onRearrange({ paneId, targetPaneId, kind, side })` hears a cell dragged by
 // its header onto another: kind "swap" (dropped in the other's middle) or
 // "side" with the side of the other it goes to. A mouse drags once it moves a
@@ -316,7 +317,7 @@ function icon(path, { box = "0 0 24 24", className = null } = {}) {
 export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, onSelect, onExpand, onUnzoom = () => {},
   onAuthenticationRequired = () => {}, terminalOptions = {}, mode = "herdr",
   onRearrange = null, canRearrange = () => true, manualFont = null, onFontChange = () => {}, fit = false,
-  onLens = () => {}, onCellLens = () => {}, onChatPress = () => {} }) {
+  onLens = () => {}, onCellLens = () => {}, onChatPress = () => {}, onTypingLost = () => {} }) {
   const view = mode === "view";
   // Whether the cells size their panes to themselves: a view split's tiles
   // always do (they have no layout of Herdr's to keep).
@@ -392,7 +393,7 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
   document.fonts?.addEventListener?.("loadingdone", () => { metrics = null; scheduleBoardFit(); });
 
   function scheduleBoardFit() {
-    if (view || boardFrame !== null) return;
+    if (boardFrame !== null) return;
     if (moving) { fitWaiting = true; return; }
     boardFrame = requestAnimationFrame(() => {
       boardFrame = null;
@@ -423,7 +424,7 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
   }
 
   function fitBoard() {
-    if (fit && !view) {
+    if (sizing()) {
       unfitBoard();
       boardFont = null;
       // The stage or the font changed: a cell may have room for a terminal now, or not any more.
@@ -436,7 +437,7 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
       if (changed) onCellLens();
       return;
     }
-    if (view || root.hidden || root.classList.contains("is-waiting")) { unfitBoard(); return; }
+    if (root.hidden || root.classList.contains("is-waiting")) { unfitBoard(); return; }
     const style = getComputedStyle(board);
     const borderX = parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
     const borderY = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
@@ -690,9 +691,10 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
         // herdr's capability queries as typing.
         keepSize: !sizing(),
         quietReplies: true,
-        webglStartsLater: true,
-        webglGoesLater: true,
-        ...(fit && !view ? { minCols: MIN_ATTACH_COLS, minRows: MIN_ATTACH_ROWS, resizeDelay: FIT_RESIZE_DELAY_MS } : {}),
+        webglWhenBusy: true,
+        webglStays: true,
+        ...(sizing() ? { minCols: MIN_ATTACH_COLS, minRows: MIN_ATTACH_ROWS } : {}),
+        ...(fit && !view ? { resizeDelay: FIT_RESIZE_DELAY_MS } : {}),
         // A pinch on a cell that keeps its pane's size sizes the grid's text;
         // on one that sizes its pane, the terminal font.
         onFontSizeChange: sizing() ? terminalOptions.onFontSizeChange : (size) => { if (adjustable()) setManualFont(size); },
@@ -703,7 +705,10 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
           cell.note.hidden = false;
         },
         onRetry: (paneId) => { if (!paused && cell.attached && cells.get(paneId) === cell) cell.terminal.show(paneId); },
-        onStateChange: ({ ready }) => { if (ready) cell.note.hidden = true; },
+        onStateChange: ({ ready, dropped }) => {
+          if (ready) cell.note.hidden = true;
+          if (dropped) onTypingLost();
+        },
       });
     }
     cell.attached = true;
@@ -748,13 +753,13 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
     cell.node.remove();
   }
 
-  // Whether a cell has room for a terminal worth reading: a zoomed pane and a
-  // view split's tile always do; a cell that keeps its pane's size has it when
-  // Herdr gives the pane room, one that sizes its pane when it holds enough
-  // columns and rows at the terminal font.
+  // Whether a cell has room for a terminal worth reading: a zoomed pane always
+  // does; a cell that keeps its pane's size has it when Herdr gives the pane
+  // room, one that sizes its pane (a view split's tile too) when it holds
+  // enough columns and rows at the terminal font.
   function hasRoom(cell) {
-    if (view || cell.zoomed) return true;
-    if (!fit) return cell.place.cols >= MIN_ATTACH_COLS && cell.place.rows >= MIN_ATTACH_ROWS;
+    if (cell.zoomed) return true;
+    if (!sizing()) return cell.place.cols >= MIN_ATTACH_COLS && cell.place.rows >= MIN_ATTACH_ROWS;
     metrics ??= characterMetrics(getComputedStyle(board).getPropertyValue("--mono").trim() || "monospace");
     const room = cellCapacity({ width: cell.node.clientWidth, height: cell.node.clientHeight, ...metrics(fontSize), dpr: window.devicePixelRatio || 1 });
     return room.cols >= MIN_ATTACH_COLS && room.rows >= MIN_ATTACH_ROWS;

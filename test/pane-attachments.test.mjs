@@ -664,6 +664,40 @@ test("a kept attach gives its place to a pane being opened", async () => {
   attachments.close();
 });
 
+test("opening many panes beside kept ones never runs into the server's limit, whatever was looked up ahead", async () => {
+  const { herdr, attachments } = setup({ options: { lingerMs: 5_000, maxAttachments: 32 } });
+  const pane = (split, index) => `${split}${index}`;
+  const open = (split) => Promise.all(Array.from({ length: 16 }, async (_, index) => {
+    const viewer = client();
+    await attachments.attach(viewer, pane(split, index), { cols: 80, rows: 24 });
+    return viewer;
+  }));
+  const one = await open("a");
+  for (const pty of herdr.spawns) pty.emit("$ ");
+  await open("b");
+  for (let index = 0; index < 16; index += 1) attachments.prepare(pane("c", index));
+  one.forEach((viewer, index) => attachments.detach(viewer, pane("a", index)));
+  await open("c");
+  assert.equal(herdr.spawns.length, 48);
+  assert.ok(herdr.spawns.slice(0, 16).every((pty) => pty.killed), "the kept ones made way");
+  assert.ok(herdr.spawns.slice(16).every((pty) => !pty.killed));
+  await assert.rejects(attachments.attach(client(), "d", { cols: 80, rows: 24 }), { code: "too_many_attachments" });
+  attachments.close();
+});
+
+test("a pane kept on a connected PC gives its place there to one being opened, once it has ended", async () => {
+  const { herdr, attachments } = setup({ options: { lingerMs: 5_000 }, resolve: async (paneId) => ({
+    remote: { open() {}, host: paneId.split(":")[0], limit: 2 }, command: null, args: [], env: {}, terminalId: paneId,
+  }) });
+  const viewers = new Map();
+  for (const paneId of ["pc:a", "pc:b", "other:a"]) viewers.set(paneId, await opened(attachments, herdr, paneId));
+  attachments.detach(viewers.get("other:a"), "other:a");
+  attachments.detach(viewers.get("pc:a"), "pc:a");
+  await attachments.attach(client(), "pc:c", { cols: 80, rows: 24 });
+  assert.deepEqual(herdr.spawns.map((pty) => pty.killed), [true, false, false, false], "only one on that PC, and only as many as needed");
+  attachments.close();
+});
+
 test("a terminal looked up ahead serves one attach, for a while, and a failed look is made again", async () => {
   let looks = 0;
   let failing = false;

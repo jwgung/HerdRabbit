@@ -5,7 +5,7 @@ import { FileAccessError, UNKNOWN_SIZE_STREAM_BYTES } from "./file-browser.mjs";
 import { LINK_PROTOCOL, ResponseTooLarge, checkLinkCompatibility, normalizeLinkSnapshot, readLimitedText } from "./link-protocol.mjs";
 import { AiAccountError } from "./ai-accounts.mjs";
 import { subscribeLinkStatuses } from "./link-status-stream.mjs";
-import { openRemotePty } from "./link-attach.mjs";
+import { MAX_LINK_ATTACHES, openRemotePty } from "./link-attach.mjs";
 import { ConversationError, ConversationUnavailable, HistoryChanged, TOOL_ID } from "./conversation/pages.mjs";
 import { cleanCheck, cleanRunStatus } from "./app-update.mjs";
 import { cleanHerdrCheck, cleanHerdrRunStatus } from "./herdr-update.mjs";
@@ -430,7 +430,8 @@ export class LinkClient {
       throw linkError("no_terminal", "The pane has no terminal");
     }
     return {
-      remote: { open: (options) => this.#openTerminal(path, options) },
+      // `host` and `limit`: that PC runs only so many attaches at a time.
+      remote: { open: (options) => this.#openTerminal(path, options), host: this.address, limit: MAX_LINK_ATTACHES },
       command: null,
       args: [],
       env: {},

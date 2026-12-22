@@ -6,9 +6,14 @@
 // again is drawn from its last layout before the new read answers, and moves
 // to the new one after. A mouse resting on the split's row opens the cells'
 // sockets and has their terminals looked up, attaches nothing, and lets them go
-// when no click comes; a click then attaches on them. Prints how long each opening took until every cell
-// showed its pane, the press's own work (`handler`) and the first frame with
-// the cells in it (`frame`); the times are the machine's and are not checked.
+// when no click comes; a click then attaches on them. The composer has the
+// typing at once, keys pressed in a cell reach its pane, those pressed before
+// its attach was ready too, and no cell starts WebGL, which would hold them up.
+// Prints how long each opening took until every cell showed its pane, the
+// press's own work (`handler`) and the first frame with the cells in it
+// (`frame`), then how long a cell took to show a key pressed in it, over the
+// seconds after opening, and the longest the page was held up meanwhile; the
+// times are the machine's and are not checked.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createHerdrHttpServer } from "../src/http-server.mjs";
@@ -52,13 +57,17 @@ const herdr = {
 };
 // The panes attached so far, one entry per `herdr terminal attach`.
 const spawned = [];
+// What was typed into each pane; its program shows it.
+const typed = new Map();
 const lookedUp = [];
+// Added to a terminal's lookup, for a pane that takes long to attach.
+let slow = 0;
 const attachments = new PaneAttachments({
   log: () => {},
   options: { lingerMs: ATTACH_LINGER_MS },
   resolveTerminal: async (paneId) => {
     lookedUp.push(paneId);
-    await delay(CLI_MS);
+    await delay(CLI_MS + slow);
     const rect = rects.get(paneId);
     return { command: "herdr", args: ["terminal", "attach", `term_${paneId}`], env: {}, terminalId: `term_${paneId}`, cols: rect.width, rows: rect.height };
   },
@@ -72,7 +81,8 @@ const attachments = new PaneAttachments({
     setTimeout(() => { if (!ended) onData("\x1b[?1049h"); }, 1);
     draw("pane");
     return {
-      exited, write() {}, pause() {}, resume() {},
+      exited, pause() {}, resume() {},
+      write(data) { typed.set(paneId, (typed.get(paneId) ?? "") + data); onData(data); },
       resize() { draw("pane"); },
       kill() { ended = true; setTimeout(() => { exit(); onExit(0); }, EXIT_MS); },
     };
@@ -214,8 +224,54 @@ try {
   await row.hover();
   await page.waitForTimeout(300);
   const rested = await timedOpen();
+
+  // The typing after an opening: the composer first, as from any row.
+  await alone("w1:p9");
+  await page.waitForTimeout(ATTACH_LINGER_MS + 500);
+  await row.click();
+  await page.keyboard.type("hello");
+  assert.equal(await page.locator("#terminal-input").inputValue(), "hello", "the composer has the typing at once");
+  await page.locator("#terminal-input").fill("");
+  await cellsShow();
+  // Then a cell, a key every 50 ms for as long as WebGL would have been starting.
+  await page.locator(`${cell("w1:p2")} .pane-grid-terminal`).click();
+  const typing = await page.evaluate(async (selector) => {
+    const terminal = document.querySelector(`${selector} textarea`);
+    let longest = 0;
+    const watch = new PerformanceObserver((list) => { for (const entry of list.getEntries()) longest = Math.max(longest, entry.duration); });
+    watch.observe({ type: "longtask" });
+    const waits = [];
+    for (let key = 0; key < 60; key += 1) {
+      const letter = String.fromCharCode(97 + key % 26);
+      const before = window.__terminalText(selector).length;
+      const began = performance.now();
+      terminal.dispatchEvent(new InputEvent("input", { data: letter, inputType: "insertText", bubbles: true, composed: true }));
+      while (window.__terminalText(selector).length === before && performance.now() - began < 2_000) await new Promise(requestAnimationFrame);
+      waits.push(performance.now() - began);
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    watch.disconnect();
+    waits.sort((a, b) => a - b);
+    return { median: Math.round(waits[30]), longest: Math.round(waits.at(-1)), longTask: Math.round(longest) };
+  }, cell("w1:p2"));
+  assert.equal(typed.get("w1:p2")?.length, 60, "every key reached the pane");
+  assert.equal(await page.locator('.pane-grid:not([hidden]) [data-terminal-renderer="webgl"]').count(), 0, "no cell starts WebGL for panes that write little");
+
+  // Keys pressed in a cell before its attach is ready are kept for it.
+  await alone("w1:p9");
+  await page.waitForTimeout(ATTACH_LINGER_MS + 500);
+  typed.clear();
+  slow = 1_500;
+  await row.click();
+  await page.locator(`${cell("w1:p3")} .pane-grid-terminal textarea`).waitFor({ state: "attached" });
+  await page.locator(`${cell("w1:p3")} .pane-grid-terminal`).click();
+  await page.keyboard.type("early");
+  assert.equal(typed.size, 0, "typed before the pane is attached");
+  await until(() => typed.get("w1:p3") === "early", "the keys reach the pane once it is");
+  slow = 0;
   assert.deepEqual(errors, []);
   console.log(`timing ms until all ${ids.length} cells show: ${JSON.stringify({ first, straightBack: back, later, rested })}`);
+  console.log(`timing ms from a key to its echo in a cell: ${JSON.stringify(typing)}`);
   console.log("split open check passed");
 } finally {
   await browser.close();

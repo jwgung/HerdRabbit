@@ -125,6 +125,8 @@ export class PaneAttachments {
   #retiring = new Map();
   // Terminals looked up ahead, by pane: { lookup, timer } (see prepare).
   #prepared = new Map();
+  // Attaches about to start on each connected PC, by its address (see #roomOn).
+  #opening = new Map();
   #windows = new WeakMap();
   #stopped = false;
 
@@ -465,13 +467,41 @@ export class PaneAttachments {
     return created;
   }
 
+  // A connected PC runs only so many attaches at a time (`remote.limit`), and
+  // refuses the next. One only kept there for a moment gives its place to the
+  // one being opened, which waits until it has ended.
+  async #roomOn(remote) {
+    const there = [...this.#attachments].filter(([, attachment]) => attachment.host === remote.host);
+    if (there.length + this.#opening.get(remote.host) <= remote.limit) return;
+    const spare = there.find(([, attachment]) => attachment.linger)?.[0];
+    if (spare === undefined) return;
+    this.#close(spare);
+    await this.#retiring.get(spare);
+  }
+
   async #spawn(paneId, cols, rows, observing) {
     await this.#retiring.get(paneId);
     const target = await this.#lookUp(paneId);
+    const host = target.remote?.host;
+    if (!host) return this.#start(paneId, target, cols, rows, observing);
+    this.#opening.set(host, (this.#opening.get(host) ?? 0) + 1);
+    try {
+      await this.#roomOn(target.remote);
+      return this.#start(paneId, target, cols, rows, observing);
+    } finally {
+      const left = this.#opening.get(host) - 1;
+      if (left > 0) this.#opening.set(host, left);
+      else this.#opening.delete(host);
+    }
+  }
+
+  #start(paneId, target, cols, rows, observing) {
     if (this.#stopped) throw new Error("The server is stopping");
     // An observer's attach starts at the pane's own grid, not at a phone's viewport.
     const attachment = {
       ready: false, held: false, closed: false, pty: null,
+      // The connected PC it runs on, if one.
+      host: target.remote?.host ?? null,
       clients: new Set(), stalled: new Map(),
       // Who sets the grid, and the size each client that may set it asked for.
       owner: null, sizes: new Map(),

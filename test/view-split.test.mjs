@@ -47,10 +47,35 @@ test("a pane already a tile, a missing target, an unknown side or a full split c
   assert.equal(addTile(two, "a", "c", "middle"), two);
   assert.equal(addTile(null, "a", "a", "left"), null);
   let tree = null;
-  const ids = ["p0", "p1", "p2", "p3", "p4", "p5", "p6"];
+  const ids = Array.from({ length: MAX_TILES + 1 }, (_, index) => `p${index}`);
   for (let index = 1; index < ids.length; index += 1) tree = addTile(tree, ids[index - 1], ids[index], "right");
   assert.equal(tiles(tree).length, MAX_TILES);
-  assert.ok(!tiles(tree).includes("p6"), "the seventh is refused");
+  assert.ok(!tiles(tree).includes(ids.at(-1)), "one more is refused");
+  assert.equal(addPickTile(tree, "p0", "down"), tree, "a picker is a tile like any other");
+});
+
+test("a full split keeps whole shares, comes back from storage, and closes tile by tile", () => {
+  assert.equal(MAX_TILES, 16);
+  const ids = Array.from({ length: MAX_TILES }, (_, index) => `p${index}`);
+  const row = (side) => ids.slice(1).reduce((tree, id, index) => evenTree(addTile(tree, ids[index], id, side)), null);
+  // Four rows of four: each row's first under the one before, then its others beside it.
+  let grid = null;
+  for (const at of [4, 8, 12]) grid = addTile(grid, ids[at - 4], ids[at], "down");
+  for (let at = 0; at < MAX_TILES; at += 1) if (at % 4) grid = addTile(grid, ids[at - 1], ids[at], "right");
+  grid = evenTree(grid);
+  for (const [tree, width, height] of [[row("right"), 15, 80], [row("down"), 240, 5], [grid, 60, 20]]) {
+    const { panes } = layoutRects(tree);
+    assert.deepEqual(new Set(panes.map(({ rect }) => `${rect.width}x${rect.height}`)), new Set([`${width}x${height}`]));
+    assert.deepEqual(parseTree(JSON.parse(JSON.stringify(tree))), tree, "read back with the same shares");
+    let left = tree;
+    for (const id of ids.slice(0, -2)) {
+      left = evenTree(removeTile(left, id));
+      assert.ok(!tiles(left).includes(id));
+    }
+    assert.equal(removeTile(left, ids.at(-2)), null);
+  }
+  const over = { dir: "right", first: grid, second: "p16", ratio: 0.9 };
+  assert.equal(parseTree(over), null, "a split of more is not read");
 });
 
 test("removing a tile collapses its node, and one tile left is no view split", () => {
@@ -142,14 +167,15 @@ test("on a view split anything not a tile yet becomes one beside a tile", () => 
   assert.equal(paneDropKind(snapshot, { tabId: "laptop!w1:t1", targetPaneId: "w2:p1" }, { screen: "tiles", tileIds }), "view");
   assert.equal(paneDropKind(snapshot, { tabId: "w2:t1", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds }), null, "already a tile");
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t2", targetPaneId: "w1:p3" }, { screen: "tiles", tileIds }), null, "not on a tile");
-  const full = ["w1:p1", "a", "b", "c", "d", "e"];
+  const full = ["w1:p1", ...Array.from({ length: MAX_TILES - 1 }, (_, index) => `x${index}`)];
+  assert.equal(paneDropKind(snapshot, { tabId: "w1:t2", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds: full.slice(0, -1) }), "view", "room for one");
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t2", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds: full }), null, "full");
 });
 
 test("a tab dropped on its own pane splits it, alone or as a tile; a split tab is no drop", () => {
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t1", targetPaneId: "w1:p1" }, { screen: "solo" }), "self");
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t1", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds: ["w1:p1", "w2:p1"] }), "self");
-  assert.equal(paneDropKind(snapshot, { tabId: "w1:t1", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds: ["w1:p1", "a", "b", "c", "d", "e"] }), null, "full");
+  assert.equal(paneDropKind(snapshot, { tabId: "w1:t1", targetPaneId: "w1:p1" }, { screen: "tiles", tileIds: ["w1:p1", ...Array(MAX_TILES - 1).fill("x")] }), null, "full");
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t3", targetPaneId: "w2:p1" }, { screen: "solo" }), null, "a split tab");
   assert.equal(paneDropKind(snapshot, { tabId: "w1:t3", targetPaneId: "w1:p3" }, { screen: "solo" }), null, "its own pane, of a split tab");
 });
@@ -172,8 +198,8 @@ test("a drop on its own pane opens a picker tile on that edge, which a pane fill
   assert.deepEqual(sizes(evenTree(removeTile(picking, PICK_TILE))), [80, 80, 80]);
   assert.equal(removeTile(addPickTile(null, "a", "left"), PICK_TILE), null, "the pane alone again");
   // Full: no room for a picker.
-  const six = ["c", "d", "e", "f"].reduce((tree, id, index) => addTile(tree, ["b", "c", "d", "e"][index], id, "right"), addTile(null, "a", "b", "right"));
-  assert.equal(addPickTile(six, "a", "left"), six);
+  const full = Array.from({ length: MAX_TILES - 1 }, (_, index) => `x${index}`).reduce((tree, id) => addTile(tree, "a", id, "right"), null);
+  assert.equal(addPickTile(full, "a", "left"), full);
 });
 
 test("adding or removing a tile evens the split view (evenTree after each change)", () => {
@@ -305,7 +331,8 @@ test("a tile moves next to another on any side, taking half of it", () => {
   assert.equal(moveTile(three, "a", "z", "left"), three);
   assert.equal(moveTile(three, "a", "b", "middle"), three);
   // Every rearranged tree is still one a reload reads back.
-  const full = ["c", "d", "e", "f"].reduce((tree, id, index) => addTile(tree, ["a", "b", "c", "d"][index], id, "right"), two);
+  const more = Array.from({ length: MAX_TILES - 2 }, (_, index) => String.fromCharCode(99 + index));
+  const full = more.reduce((tree, id, index) => addTile(tree, ["a", "b", ...more][index], id, "right"), two);
   assert.equal(tiles(full).length, MAX_TILES);
   for (const tree of [moveTile(full, "a", "f", "down"), swapTiles(full, "a", "f"), moved]) {
     assert.deepEqual(parseTree(JSON.parse(JSON.stringify(tree))), tree);
