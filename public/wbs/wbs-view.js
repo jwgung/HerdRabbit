@@ -15,7 +15,7 @@ import {
   blockerText, clockText, currentStep, formatMinutes, ganttRange, isActiveTask, lifecycleLabel, placeSpan,
   stepMinutes, stepSegments, stepStateLabel, stepSymbol, stepTone, storyGroups, taskAttention, taskIssueNumber, taskLink, taskPullRequest,
   taskProgress, taskSpan, taskSteps, taskTitle, taskTone, timeTicks, viewRange, widthLabel, nextWidth,
-} from "./wbs-model.js?v=1.4.83";
+} from "./wbs-model.js?v=1.4.84";
 
 // How often the view on screen asks again.
 export const WBS_REFRESH_MS = 5_000;
