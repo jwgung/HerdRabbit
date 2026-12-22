@@ -299,7 +299,8 @@ function icon(path, { box = "0 0 24 24", className = null } = {}) {
 // `menuFor(pane, zoomed)` builds a cell's ⋯ menu; `onSelect(paneId)` hears a
 // cell focused, `onExpand(paneId)` the cell opened alone, `onUnzoom(paneId)`
 // the zoom undone, `onChatPress(paneId)` a click in a Chat cell that was not
-// on one of its controls nor a text selection (the composer takes the typing).
+// on one of its controls nor a text selection (the composer takes the typing),
+// `onTypingLost()` that keys pressed in a cell did not reach its pane.
 // `manualFont` is the text size the user chose for a grid without `fit` (null:
 // the largest that fits the stage); `onFontChange(manualFont)` hears it change.
 // A grid with `fit` reads at `fontSize`, which a pinch on a cell changes
@@ -316,7 +317,7 @@ function icon(path, { box = "0 0 24 24", className = null } = {}) {
 export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, onSelect, onExpand, onUnzoom = () => {},
   onAuthenticationRequired = () => {}, terminalOptions = {}, mode = "herdr",
   onRearrange = null, canRearrange = () => true, manualFont = null, onFontChange = () => {}, fit = false,
-  onLens = () => {}, onCellLens = () => {}, onChatPress = () => {} }) {
+  onLens = () => {}, onCellLens = () => {}, onChatPress = () => {}, onTypingLost = () => {} }) {
   const view = mode === "view";
   // Whether the cells size their panes to themselves: a view split's tiles
   // always do (they have no layout of Herdr's to keep).
@@ -690,8 +691,8 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
         // herdr's capability queries as typing.
         keepSize: !sizing(),
         quietReplies: true,
-        webglStartsLater: true,
-        webglGoesLater: true,
+        webglWhenBusy: true,
+        webglStays: true,
         ...(fit && !view ? { minCols: MIN_ATTACH_COLS, minRows: MIN_ATTACH_ROWS, resizeDelay: FIT_RESIZE_DELAY_MS } : {}),
         // A pinch on a cell that keeps its pane's size sizes the grid's text;
         // on one that sizes its pane, the terminal font.
@@ -703,7 +704,10 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
           cell.note.hidden = false;
         },
         onRetry: (paneId) => { if (!paused && cell.attached && cells.get(paneId) === cell) cell.terminal.show(paneId); },
-        onStateChange: ({ ready }) => { if (ready) cell.note.hidden = true; },
+        onStateChange: ({ ready, dropped }) => {
+          if (ready) cell.note.hidden = true;
+          if (dropped) onTypingLost();
+        },
       });
     }
     cell.attached = true;

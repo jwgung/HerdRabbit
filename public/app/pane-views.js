@@ -226,6 +226,10 @@ export function createPaneViews(deps) {
     paneLayout.key = "";
   }
 
+  function onTypingLost() {
+    setFeedback("Typing did not reach the terminal. Check the screen before typing again.", true);
+  }
+
   const paneGrid = createPaneGrid({
     host: elements.terminalStage,
     xterm,
@@ -238,6 +242,7 @@ export function createPaneViews(deps) {
       syncSettings();
     },
     menuFor: paneGridMenu,
+    onTypingLost,
     onSelect: (paneId) => selectPane(paneId, { fromGrid: true }),
     onExpand: (paneId) => {
       selectPane(paneId, { view: "solo" });
@@ -275,6 +280,7 @@ export function createPaneViews(deps) {
     fontSize: state.terminalFontSize,
     mode: "view",
     menuFor: viewTileMenu,
+    onTypingLost,
     onSelect: (paneId) => selectPane(paneId, { fromGrid: true }),
     onExpand: (paneId) => {
       selectPane(paneId, { view: "solo" });
@@ -600,6 +606,7 @@ export function createPaneViews(deps) {
   elements.viewBack.addEventListener("click", () => {
     if (!viewSplit.tree) return;
     selectPane(viewSplit.focus ?? viewTiles(viewSplit.tree)[0], { view: "tiles" });
+    focusComposer();
   });
   elements.viewClose.addEventListener("click", () => closeViewSplit());
 
@@ -1081,7 +1088,9 @@ export function createPaneViews(deps) {
 
   elements.gridBack.addEventListener("click", () => {
     const tabId = selectedSplitTabId();
-    if (tabId) openPaneGrid(tabId);
+    if (!tabId) return;
+    openPaneGrid(tabId);
+    focusComposer();
   });
 
   // A split session's name: its tab's, else its focus pane's title, else "Split session".
@@ -1132,7 +1141,12 @@ export function createPaneViews(deps) {
     });
     statusMark.setAttribute("aria-hidden", "true");
     button.append(copy, badge, statusMark);
-    button.addEventListener("click", () => openSplitSession(tabId));
+    // The composer takes the typing, as it does from a row of one pane: left
+    // on the row, the keys would go nowhere.
+    button.addEventListener("click", () => {
+      openSplitSession(tabId);
+      focusComposer();
+    });
     return button;
   }
 

@@ -1,14 +1,15 @@
 // Browser check of a Herdr grid of more terminals than a page draws with
 // WebGL (headless Chromium's SwiftShader): ten cells, of which
 // MAX_WEBGL_TERMINALS draw with WebGL and the rest with the DOM, every one
-// showing its pane (read from xterm itself, terminal-probe.mjs). Leaving the
-// grid hides its cells, which give their contexts back: the pane shown alone
-// draws with WebGL. Back to the grid, the cells take them again.
+// showing its pane (read from xterm itself, terminal-probe.mjs). They start on
+// it only once their panes write much; until then every cell draws with the DOM
+// and the pane shown alone, hidden, keeps its context. Leaving the grid gives
+// the cells' contexts back: the pane shown alone draws with WebGL.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createHerdrHttpServer } from "../src/http-server.mjs";
 import { PaneAttachments } from "../src/pane-attachments.mjs";
-import { MAX_WEBGL_TERMINALS } from "../public/xterm-terminal.js";
+import { BUSY_CHARS, INPUT_QUIET_MS, MAX_WEBGL_TERMINALS } from "../public/xterm-terminal.js";
 import { probeTerminals, terminalHolds } from "./terminal-probe.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 
@@ -38,6 +39,8 @@ const herdr = {
       panes: panes.filter((pane) => pane.tab_id === tabId).map((pane) => ({ pane_id: pane.pane_id, rect: rects.get(pane.pane_id) })) } };
   },
 };
+// Each attached pane's output, for the check to write to.
+const outputs = new Map();
 const attachments = new PaneAttachments({
   log: () => {},
   options: { holdMs: 5, heldRetryMs: 60_000, relookupForMs: 200 },
@@ -47,6 +50,7 @@ const attachments = new PaneAttachments({
   },
   spawnPty: (options) => {
     const paneId = options.args[2].replace(/^term_/u, "");
+    outputs.set(paneId, options.onData);
     setTimeout(() => options.onData(`\x1b[?1049hpane ${paneId}\r\n$ `), 10);
     return { write() {}, resize() {}, pause() {}, resume() {}, kill() {} };
   },
@@ -79,15 +83,23 @@ try {
   const openGrid = async () => {
     await page.locator('.split-session-button[data-tab-id="w1:t1"]').click();
     for (const id of ids) await terminalHolds(page, `.pane-grid-cell[data-pane-id="${id}"]`, `pane ${id}`);
+    await page.waitForTimeout(INPUT_QUIET_MS + 1_000);
+    const quiet = await renderers();
+    assert.equal(quiet.dom, ids.length, "panes that write little draw with the DOM");
+    assert.equal(quiet.solo, "webgl", "and the pane shown alone, hidden now, keeps its context");
+    // A program that draws its whole screen over and over.
+    const frame = (id) => `\x1b[H\x1b[2Jpane ${id}\r\n${`${"lorem ipsum ".repeat(2)}\r\n`.repeat(18)}`;
+    for (const id of ids) for (let drawn = 0; drawn < BUSY_CHARS * 1.5; drawn += frame(id).length) outputs.get(id)(frame(id));
     await page.waitForFunction((most) => document.querySelectorAll('.pane-grid:not([hidden]) [data-terminal-renderer="webgl"]').length === most,
-      MAX_WEBGL_TERMINALS, { timeout: 10_000 });
+      MAX_WEBGL_TERMINALS, { timeout: 20_000 });
+    for (const id of ids) await terminalHolds(page, `.pane-grid-cell[data-pane-id="${id}"]`, `pane ${id}`);
   };
   await openGrid();
   let seen = await renderers();
   assert.equal(seen.webgl, MAX_WEBGL_TERMINALS, `${MAX_WEBGL_TERMINALS} cells draw with WebGL`);
   assert.equal(seen.dom, ids.length - MAX_WEBGL_TERMINALS, "the rest with the DOM");
   assert.equal(seen.soloHidden, true);
-  assert.equal(seen.solo, "dom", "the pane shown alone, now hidden, gave its context back");
+  assert.equal(seen.solo, "dom", "the pane shown alone, hidden, gave its context to a cell");
 
   // Leaving the grid: its cells let their panes go and give their contexts back.
   await page.locator('.pane-button[data-pane-id="w1:p20"]').click();

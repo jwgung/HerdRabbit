@@ -9,7 +9,7 @@ globalThis.ResizeObserver = class { observe() {} disconnect() {} };
 globalThis.requestAnimationFrame = () => 0;
 globalThis.cancelAnimationFrame = () => {};
 const { createAttachedTerminal, mirrorFrame, disposeTerminal, createScanScheduler, skipEmptySelectionRedraws,
-  createIdleQueue, WEBGL_RETRY_MS, MAX_WEBGL_TERMINALS } = await import("../public/xterm-terminal.js");
+  createIdleQueue, BUSY_CHARS, BUSY_MS, WEBGL_RETRY_MS, MAX_WEBGL_TERMINALS } = await import("../public/xterm-terminal.js");
 
 // xterm stand-ins: writes wait until the test lets them finish, as xterm's do.
 class Terminal {
@@ -859,85 +859,138 @@ function jobQueue() {
   return { jobs, later: (job) => jobs.push(job), run() { while (jobs.length) jobs.shift()(); } };
 }
 
-test("WebGL that starts later waits for the first output, and lets the DOM draw it", () => {
+test("a split's cell draws with the DOM until its pane writes much in a short time", () => {
   const { jobs, later, run } = jobQueue();
-  const made = setupWebgl({ webglStartsLater: true, later });
+  let time = 0;
+  const made = setupWebgl({ webglWhenBusy: true, later, now: () => time });
+  const write = (chars) => {
+    made.receive({ type: "pty-data", pane_id: "a", data: "x".repeat(chars) });
+    made.term().finishWrites();
+  };
   made.view.show("a");
+  write(BUSY_CHARS * 2);
+  assert.equal(jobs.length, 0, "the first screen, a long replay too, does not count");
+  for (let turn = 0; turn < 20; turn += 1) { write(BUSY_CHARS / 8); time += BUSY_MS / 4; }
   made.view.refit();
-  assert.equal(jobs.length, 0, "nothing is asked for before there is output");
-  assert.equal(made.view.renderer, "dom");
-  made.receive({ type: "pty-data", pane_id: "a", data: "first" });
-  made.term().finishWrites();
+  assert.equal(jobs.length, 0, "nor does a pane that writes a little all the time");
+  time += BUSY_MS * 2;
+  for (let turn = 0; turn < 8; turn += 1) write(BUSY_CHARS / 8);
   assert.equal(jobs.length, 1);
-  assert.equal(made.view.renderer, "dom", "the first output is drawn without it");
-  made.view.refit();
+  assert.equal(made.view.renderer, "dom", "it waits for the queue");
+  write(BUSY_CHARS);
   assert.equal(jobs.length, 1, "asked for once");
   run();
   assert.equal(made.view.renderer, "webgl");
 
-  // Put away before its turn, it takes no context.
-  const gone = setupWebgl({ webglStartsLater: true, later });
+  // Gone before its turn, it takes no context; disposing waits for the queue too.
+  made.view.dispose();
+  assert.equal(jobs.length, 1);
+  const gone = setupWebgl({ webglWhenBusy: true, later });
   gone.view.show("a");
-  gone.receive({ type: "pty-data", pane_id: "a", data: "first" });
-  gone.term().finishWrites();
+  for (let turn = 0; turn < 2; turn += 1) {
+    gone.receive({ type: "pty-data", pane_id: "a", data: "x".repeat(BUSY_CHARS) });
+    gone.term().finishWrites();
+  }
   gone.view.show(null);
   run();
   assert.equal(gone.addons.length, 0);
   gone.view.dispose();
-  made.view.dispose();
 });
 
-test("WebGL that goes later is kept when shown again first, and counted until it is gone", () => {
-  const { later, run } = jobQueue();
-  const made = setupWebgl({ webglGoesLater: true, later });
+test("WebGL that stays is kept while hidden, until another terminal needs the context", () => {
+  const made = setupWebgl({ webglStays: true });
   made.view.show("a");
   made.view.show(null);
-  assert.equal(made.addons[0].disposed, false, "hiding does not wait for it");
+  assert.equal(made.addons[0].disposed, false, "hiding does not let it go");
   made.view.show("a");
-  run();
-  assert.equal(made.view.renderer, "webgl");
-  assert.equal(made.addons.length, 1, "the same one");
-  made.view.show(null);
-  run();
-  assert.equal(made.addons[0].disposed, true);
-  assert.equal(made.view.renderer, "dom");
-
-  made.view.show("a");
+  assert.equal(made.addons.length, 1, "shown again on the same one");
   const others = Array.from({ length: MAX_WEBGL_TERMINALS }, (_, index) => {
     const other = setupWebgl();
     other.view.show(`p${index}`);
     return other;
   });
-  assert.equal(others.at(-1).view.renderer, "dom", "every context is taken");
+  assert.equal(others.at(-1).view.renderer, "dom", "shown, it gives nothing up");
+  others.pop().view.dispose();
+  made.view.show(null);
+  const last = setupWebgl();
+  last.view.show("last");
+  assert.equal(last.view.renderer, "webgl", "hidden, it gives way");
+  assert.equal(made.addons[0].disposed, true);
+  assert.equal(made.view.renderer, "dom");
+  last.view.dispose();
+  made.view.show("a");
+  assert.equal(made.view.renderer, "webgl");
+  // Lost while hidden, it starts again when shown, and that counts as no loss.
+  for (let round = 0; round < 3; round += 1) {
+    made.view.show(null);
+    made.addons.at(-1).lose();
+    made.view.show("a");
+    assert.equal(made.view.renderer, "webgl");
+  }
   made.view.dispose();
-  assert.equal(others.at(-1).view.renderer, "dom", "one not gone yet still counts");
-  run();
-  assert.equal(others.at(-1).view.renderer, "webgl");
   for (const { view } of others) view.dispose();
 });
 
-test("the idle queue settles first, then runs one job per idle moment, a failing one included", () => {
-  const timers = new Map();
+test("the idle queue runs one job per idle moment, and none while there is input", () => {
+  const timers = [];
   const idles = [];
-  let id = 0;
-  const later = createIdleQueue({ settleMs: 5, setTimer: (fn) => { timers.set(id += 1, fn); return id; }, clearTimer: (which) => timers.delete(which), idle: (fn) => idles.push(fn) });
+  let quiet = 0;
+  const later = createIdleQueue({ quietIn: () => quiet, setTimer: (fn, ms) => timers.push({ fn, ms }), idle: (fn) => idles.push(fn) });
   const ran = [];
+  quiet = 400;
   later(() => ran.push("a"));
   later(() => { ran.push("b"); throw new Error("b"); });
-  assert.equal(timers.size, 1, "a new job starts the wait over");
   assert.equal(idles.length, 0);
-  [...timers.values()][0]();
-  later(() => ran.push("c"));
+  assert.deepEqual(timers.map(({ ms }) => ms), [400]);
+  quiet = 0;
+  timers.shift().fn();
   assert.equal(idles.length, 1, "one at a time");
+  quiet = 1_000;
+  idles.shift()();
+  assert.deepEqual(ran, [], "a key pressed before the idle moment puts it off");
+  quiet = 0;
+  timers.shift().fn();
   idles.shift()();
   assert.deepEqual(ran, ["a"]);
   assert.throws(() => idles.shift()(), /b/u);
+  assert.equal(idles.length + timers.length, 0);
+  later(() => ran.push("c"));
   idles.shift()();
-  assert.deepEqual(ran, ["a", "b", "c"]);
-  assert.equal(idles.length, 0);
-  timers.clear();
-  later(() => ran.push("d"));
-  assert.equal(timers.size, 1, "waits to settle again");
+  assert.deepEqual(ran, ["a", "b", "c"], "a job that failed does not stop the queue");
+});
+
+test("typing into a pane still opening is sent once it is ready, and only then", () => {
+  const states = [];
+  const cell = setup({ quietReplies: true, onStateChange: (state) => states.push(state) });
+  const inputs = () => cell.sent.filter(([type]) => type === "input");
+  cell.view.show("a");
+  cell.term().type("l");
+  cell.term().type("s\r");
+  assert.deepEqual(inputs(), []);
+  cell.receive({ type: "input-ready", pane_id: "a" });
+  assert.deepEqual(inputs(), [["input", "a", "ls\r"]]);
+  assert.ok(!states.some((state) => state.dropped));
+  // Ready once, a socket that came back: the screen may be another, so nothing is kept.
+  cell.reconnect();
+  cell.term().type("x");
+  assert.equal(states.at(-1).dropped, true);
+  cell.receive({ type: "input-ready", pane_id: "a" });
+  assert.equal(inputs().length, 1);
+  // Left for another pane first: said to be lost, never typed there.
+  cell.view.show("b");
+  cell.term().type("y");
+  states.length = 0;
+  cell.view.show("c");
+  assert.ok(states.some((state) => state.dropped && state.paneId === "b"));
+  cell.receive({ type: "input-ready", pane_id: "c" });
+  assert.equal(inputs().length, 1);
+  // A terminal that answers the program's own queries keeps nothing.
+  const alone = setup({ onStateChange: (state) => states.push(state) });
+  alone.view.show("a");
+  alone.term().type("z");
+  assert.equal(states.at(-1).dropped, true);
+  cell.view.dispose();
+  alone.view.dispose();
 });
 
 test("a page gives WebGL to only so many terminals, and one let go makes room", () => {
