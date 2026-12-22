@@ -211,7 +211,8 @@ try {
   await page.waitForTimeout(300);
   const rested = await timedOpen();
   assert.deepEqual(errors, []);
-  console.log(`split open check passed; ms until all ${ids.length} cells show`, { first, straightBack: back, later, rested });
+  console.log(`timing ms until all ${ids.length} cells show: ${JSON.stringify({ first, straightBack: back, later, rested })}`);
+  console.log("split open check passed");
 } finally {
   await browser.close();
   attachments.close();
