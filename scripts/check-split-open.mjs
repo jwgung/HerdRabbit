@@ -132,7 +132,9 @@ try {
   await row.click();
   await until(() => sockets.slice(from).filter((socket) => socket.ready).length === ids.length, "every cell's socket signs in while the layout is read");
   assert.ok(sockets.slice(from).every((socket) => socket.sent.every((frame) => frame.type !== "attach")), "none attaches before the layout");
+  const answered = page.waitForResponse((response) => response.url().endsWith("/layout"));
   held.resolve();
+  await answered;
   await page.unroute("**/api/panes/*/layout");
   await cellsShow();
   assert.deepEqual([...spawned].sort(), ids, "the pane shown alone moves into its cell on the attach it had");
@@ -162,7 +164,9 @@ try {
     return box.width / document.querySelector(".pane-grid:not([hidden]) .pane-grid-board").getBoundingClientRect().width;
   }, cell("w1:p1"));
   assert.ok(Math.abs(await share() - 0.5) < 0.02, "drawn as the tab last was");
+  const answeredAgain = page.waitForResponse((response) => response.url().endsWith("/layout"));
   heldAgain.resolve();
+  await answeredAgain;
   await page.unroute("**/api/panes/*/layout");
   await page.waitForFunction((selector) => {
     const board = document.querySelector(".pane-grid:not([hidden]) .pane-grid-board").getBoundingClientRect();
