@@ -51,7 +51,7 @@ const FOLLOW_BOTTOM_PX = 48;
 // Panes whose chat is kept while another is shown.
 const KEPT_CHATS = 4;
 // What the Chat button is called for each kind of view it shows.
-const LENS_NAMES = Object.freeze({ chat: "Chat", wbs: "WBS", htop: "htop" });
+export const LENS_NAMES = Object.freeze({ chat: "Chat", wbs: "WBS", htop: "htop" });
 // What its title says it shows.
 const LENS_TITLES = Object.freeze({ chat: "Show the conversation", wbs: "Show the WBS", htop: "Show htop" });
 // Answers kept per pane for If-None-Match.

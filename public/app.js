@@ -191,6 +191,8 @@ const elements = {
   sendButton: document.querySelector("#input-form .send-button"),
   terminalInput: document.querySelector("#terminal-input"),
   inputComposer: document.querySelector(".input-composer"),
+  composerClosedText: document.querySelector("#composer-closed-text"),
+  composerShowTerminal: document.querySelector("#composer-show-terminal"),
   dictateButton: document.querySelector("#dictate-button"),
   composerFiles: document.querySelector("#composer-files"),
   actionFeedback: document.querySelector("#action-feedback"),

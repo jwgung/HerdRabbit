@@ -441,6 +441,51 @@ try {
     assert.deepEqual(errors, []);
     await context.close();
   }
+
+  // --- a cell with a program's view: gamma runs htop --------------------------
+  // Selecting it closes the composer (its words would be htop's keys) and
+  // changes nothing's size: the box in the composer's place is as tall.
+  {
+    herdr = world();
+    const snapshot = herdr.snapshot;
+    herdr.snapshot = async () => {
+      const answer = await snapshot();
+      return { ...answer, panes: answer.panes.map((pane) => (pane.pane_id === "w1:p3" ? { ...pane, htop: true } : pane)) };
+    };
+    ptys.length = 0;
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 844 }, colorScheme: "dark" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.addInitScript(() => localStorage.setItem("herdrbridge-pane-lens", JSON.stringify({ "w1:p3": "chat" })));
+    const cell = (paneId) => page.locator(`.pane-grid-cell[data-pane-id="${paneId}"]`);
+    await page.goto(`${url}/?pane=${encodeURIComponent("w1:p1")}`);
+    await page.locator('.split-session-button[data-tab-id="w1:t1"]').click();
+    await page.waitForFunction(() => document.querySelectorAll(".pane-grid:not([hidden]) .pane-grid-cell .xterm").length === 4);
+    await cell("w1:p3").locator(".htop-pane").waitFor({ state: "visible" });
+    await cell("w1:p1").locator(".pane-grid-label").click();
+    await page.locator(".input-composer").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#composer-closed").isVisible(), false);
+    await gridSettled(page);
+    await page.waitForTimeout(800); // the cells have sized their panes
+    const sizes = () => page.locator(".pane-grid:not([hidden]) .pane-grid-cell").evaluateAll((cells) => cells.map((node) => node.getBoundingClientRect().height));
+    const before = await sizes();
+    const resizesBefore = ptys.map((pty) => pty.resizes.length).join();
+    await cell("w1:p3").locator(".pane-grid-label").click();
+    await page.locator("#composer-closed").waitFor({ state: "visible" });
+    assert.equal(await page.locator(".input-composer").isVisible(), false, "nothing can be typed over htop's view");
+    await page.waitForTimeout(800);
+    assert.deepEqual(await sizes(), before, "selecting the htop cell keeps every cell's size");
+    assert.equal(ptys.map((pty) => pty.resizes.length).join(), resizesBefore, "no pty was resized");
+    // the box's button switches this cell alone, and its terminal gets the typing
+    await page.locator("#composer-show-terminal").click();
+    await page.waitForFunction(() => document.querySelector('.pane-grid-cell[data-pane-id="w1:p3"]').dataset.lens === "terminal");
+    await page.locator(".input-composer").waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.activeElement?.closest('.pane-grid-cell[data-pane-id="w1:p3"] .xterm'));
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
+
   // --- a tablet: touch screen, wide enough for the desktop layout --------------
   // A tap on a Chat tile or on the single chat leaves the on-screen keyboard
   // down until the page has seen a physical key; then a tap focuses the composer.

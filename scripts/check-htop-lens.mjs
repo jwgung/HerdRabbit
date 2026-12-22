@@ -92,8 +92,11 @@ try {
     if (!mobile) await showLens(page, "chat");
     const pane = page.locator('.htop-pane[data-pane-id="w1:p1"]');
     await pane.waitFor({ state: "visible" });
-    // read only: no composer over htop's view
-    assert.equal(await page.locator(".input-composer").isVisible(), false, "the composer hides over htop");
+    // htop's view takes no input: a box in the composer's place says so, as tall as the composer
+    assert.equal(await page.locator(".input-composer").isVisible(), false, "nothing can be typed over htop's view");
+    const closed = page.locator("#composer-closed");
+    assert.equal(await closed.locator("#composer-closed-text").innerText(), "The htop view takes no input");
+    const closedHeight = (await page.locator("#input-form").boundingBox()).height;
     if (mobile) {
       // the phone's tab of this pane is named for its lens, with the htop mark
       const tab = page.locator('#pane-tabs [data-pane-id="w1:p1"]');
@@ -200,8 +203,15 @@ try {
     await page.waitForFunction(() => document.querySelector(".terminal-stage").dataset.lens === "terminal");
     // the Terminal lens has its composer back
     assert.equal(await page.locator(".input-composer").isVisible(), true, "the composer is back over the terminal");
+    assert.equal((await page.locator("#input-form").boundingBox()).height, closedHeight, "the composer is as tall as the box was");
+    // the box's own button, too, and on a desktop the terminal gets the focus
+    await showLens(page, "chat");
+    await closed.getByRole("button", { name: "Show terminal" }).click();
+    await page.waitForFunction(() => document.querySelector(".terminal-stage").dataset.lens === "terminal");
+    assert.equal(await closed.isVisible(), false);
+    assert.equal(await page.evaluate(() => Boolean(document.activeElement?.closest("#terminal-xterm"))), !mobile, "the focus after Show terminal");
     assert.deepEqual(errors, []);
-    console.log({ mobile, htopButton: true, shown: true, composerHidden: true });
+    console.log({ mobile, htopButton: true, shown: true, composerClosed: true });
     await context.close();
   }
 } finally {

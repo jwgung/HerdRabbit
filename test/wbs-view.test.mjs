@@ -393,13 +393,18 @@ test("the WBS files are served and cached with the app, and the Chat button can 
   assert.match(page, /<button id="lens-chat"[\s\S]*?<svg class="lens-icon lens-icon-wbs"[\s\S]*?<span class="lens-label">Chat<\/span>/u);
 });
 
-test("over a WBS the composer hides, and a wbs pane's tab is named WBS", async () => {
+test("over a WBS or htop a box takes the composer's place, and a wbs pane's tab is named WBS", async () => {
   const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-  const [styles, lens, chat, views, icons] = await Promise.all([
-    read("../public/wbs/wbs-view.css"), read("../public/app/chat-lens.js"), read("../public/chat/chat-view.js"),
+  const [styles, page, lens, chat, views, icons] = await Promise.all([
+    read("../public/styles.css"), read("../public/index.html"), read("../public/app/chat-lens.js"), read("../public/chat/chat-view.js"),
     read("../public/app/pane-views.js"), read("../public/app/agent-icons.js"),
   ]);
-  assert.match(styles, /body\[data-lens-view="wbs"\] \.input-composer \{\s*display: none;/u);
+  // nothing typed reaches the program's keys, and the panel keeps its height
+  assert.match(styles, /body:is\(\[data-lens-view="wbs"\], \[data-lens-view="htop"\]\) \.input-composer \{\s*display: none;/u);
+  assert.match(styles, /body:is\(\[data-lens-view="wbs"\], \[data-lens-view="htop"\]\) \.composer-closed \{\s*display: flex;/u);
+  assert.match(styles, /\.composer-closed-text \{[^}]*height: var\(--composer-row-height\);/u);
+  assert.match(page, /<form id="input-form"[\s\S]*?<div id="composer-closed"[\s\S]*?<button id="composer-show-terminal"[^>]*type="button">Show terminal<\/button>[\s\S]*?<\/form>/u);
+  assert.match(lens, /composerShowTerminal\.addEventListener\("click", \(\) => \{\s*chatLens\.showTerminal\(\);/u);
   // what the lens shows goes on <body>, "terminal" over the terminal
   assert.match(lens, /onLensChange: \(lens, paneId, previous, kind\) => \{[\s\S]*?document\.body\.dataset\.lensView = kind \?\? "terminal";/u);
   // a pane turning from a chat into a WBS (or back) in the same lens is a change too
