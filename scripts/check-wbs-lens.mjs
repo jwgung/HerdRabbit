@@ -106,8 +106,11 @@ try {
     if (!mobile) await showLens(page, "chat");
     const pane = page.locator('.wbs-pane[data-pane-id="w1:p1"]');
     await pane.waitFor({ state: "visible" });
-    // read only: no composer over the WBS
-    assert.equal(await page.locator(".input-composer").isVisible(), false, "the composer hides over the WBS");
+    // the WBS takes no input: a box in the composer's place says so, as tall as the composer
+    assert.equal(await page.locator(".input-composer").isVisible(), false, "nothing can be typed over the WBS");
+    const closed = page.locator("#composer-closed");
+    assert.equal(await closed.locator("#composer-closed-text").innerText(), "The WBS view takes no input");
+    const closedHeight = (await page.locator("#input-form").boundingBox()).height;
     if (mobile) {
       // the phone's tab of this pane is named for its lens, with the WBS mark
       const tab = page.locator('#pane-tabs [data-pane-id="w1:p1"]');
@@ -287,12 +290,16 @@ try {
       await pane.locator(".wbs-back").click();
       await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
     }
-    // the Terminal lens has its composer back
-    await showLens(page, "terminal");
+    // the box's button goes to the Terminal lens, which has its composer back
+    // (the desktop's polling check above left it in Terminal)
+    if (!mobile) await showLens(page, "chat");
+    await closed.getByRole("button", { name: "Show terminal" }).click();
     await page.waitForFunction(() => document.querySelector(".terminal-stage").dataset.lens === "terminal");
+    assert.equal(await closed.isVisible(), false);
+    assert.equal((await page.locator("#input-form").boundingBox()).height, closedHeight, "the composer is as tall as the box was");
     assert.equal(await page.locator(".input-composer").isVisible(), true, "the composer is back over the terminal");
     assert.deepEqual(errors, []);
-    console.log({ mobile, wbsButton: true, shown: true, composerHidden: true });
+    console.log({ mobile, wbsButton: true, shown: true, composerClosed: true });
     await context.close();
   }
 } finally {

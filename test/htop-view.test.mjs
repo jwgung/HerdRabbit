@@ -291,8 +291,8 @@ test("a read that fails before any screen leaves the lens unavailable; later, wh
 
 test("the page wires the htop lens like the WBS lens", async () => {
   const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
-  const [server, worker, page, styles, lens, chat, views, icons, preference, more, grid, attach] = await Promise.all([
-    read("../src/http-server.mjs"), read("../public/sw.js"), read("../public/index.html"), read("../public/htop/htop-view.css"),
+  const [server, worker, page, lens, chat, views, icons, preference, more, grid, attach] = await Promise.all([
+    read("../src/http-server.mjs"), read("../public/sw.js"), read("../public/index.html"),
     read("../public/app/chat-lens.js"), read("../public/chat/chat-view.js"), read("../public/app/pane-views.js"),
     read("../public/app/agent-icons.js"), read("../public/lens-preference.js"), read("../public/app/header-more.js"),
     read("../public/pane-grid.js"), read("../src/pane-attach.mjs"),
@@ -303,8 +303,6 @@ test("the page wires the htop lens like the WBS lens", async () => {
   }
   assert.match(page, /<link rel="stylesheet" href="\/htop\/htop-view\.css\?v=[^"]+" \/>/u);
   assert.match(page, /<button id="lens-chat"[\s\S]*?<svg class="lens-icon lens-icon-htop"[\s\S]*?<span class="lens-label">Chat<\/span>/u);
-  // read only: no composer over htop's view
-  assert.match(styles, /body\[data-lens-view="htop"\] \.input-composer \{\s*display: none;/u);
   assert.match(lens, /htop: \(\{ paneId, document: page, onAvailability, onViewInTerminal \}\) => kept\(createHtopView\(/u);
   assert.match(chat, /LENS_NAMES = Object\.freeze\(\{ chat: "Chat", wbs: "WBS", htop: "htop" \}\)/u);
   assert.match(chat, /views\[kind\]\(\{ paneId: id, document, onAvailability, onViewInTerminal \}\)/u);

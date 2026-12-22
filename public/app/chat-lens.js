@@ -1,5 +1,5 @@
 import { createTerminalFind, isFindShortcut } from "../terminal-find.js?v=1.4.83";
-import { createChatLens } from "../chat/chat-view.js?v=1.4.83";
+import { LENS_NAMES, createChatLens } from "../chat/chat-view.js?v=1.4.83";
 import { createChatImages } from "../chat/chat-images.js?v=1.4.83";
 import { createImageViewer } from "../chat/image-viewer.js?v=1.4.83";
 import { createChatFind } from "../chat/chat-find.js?v=1.4.83";
@@ -112,10 +112,12 @@ export function createChatPanel(deps) {
     onCellsChange: () => renderPaneViews(),
     onCells: (cells, paneId) => placePromptCards(cells, paneId),
     onLensChange: (lens, paneId, previous, kind) => {
-      // A WBS and htop's view are read only: the composer, whose words would
-      // go to the program's keys, hides over them (public/wbs/wbs-view.css,
-      // public/htop/htop-view.css), and shows again in Terminal.
+      // A WBS and htop's view take no input: what the composer sends would be
+      // the program's keys ("ok" and Enter kill the process htop has selected).
+      // A box in the composer's place says so (styles.css, .composer-closed),
+      // and the composer is back in Terminal.
       document.body.dataset.lensView = kind ?? "terminal";
+      if (kind && kind !== "chat") elements.composerClosedText.textContent = `The ${LENS_NAMES[kind] ?? kind} view takes no input`;
       const grid = gridShown();
       // `previous` follows a pane renamed under it (a move to another workspace).
       // A grid cell's terminal is its own, not the single one, and Herdr's view
@@ -152,6 +154,14 @@ export function createChatPanel(deps) {
         void refreshTerminal();
       }
     },
+  });
+
+  // The box in the composer's place over a program's view: to the terminal,
+  // where the program takes keys. The button goes with its box, so on a desktop
+  // the terminal gets the focus it had; a touch screen keeps its keyboard down.
+  elements.composerShowTerminal.addEventListener("click", () => {
+    chatLens.showTerminal();
+    if (!usesTouchInputEnvironment()) findTerminal()?.focus();
   });
 
   // A plan's file, as Claude names it ("~/.claude/plans/….md"): `~` is the

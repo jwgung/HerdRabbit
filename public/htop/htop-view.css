@@ -13,13 +13,6 @@
   display: block;
 }
 
-/* Read only: what the composer sends would go to htop as keys (k kills, F9
-   too), so it hides while the lens shows htop (app/chat-lens.js sets the
-   body's data-lens-view) and is back in the Terminal lens. The feedback line stays. */
-body[data-lens-view="htop"] .input-composer {
-  display: none;
-}
-
 /* --- the view ------------------------------------------------------------ */
 
 .htop-pane {
