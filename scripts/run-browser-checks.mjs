@@ -58,9 +58,7 @@ function run(name) {
 }
 
 async function main() {
-  const { found, unknown } = await discover();
-  // Temporary: the comparison and the checks nearest to what changed.
-  const checks = found.filter((name) => /^check-(split-open|view-split|pane-grid|pane-drop|cell-lens|terminal-webgl)/u.test(name));
+  const { found: checks, unknown } = await discover();
   if (unknown.length) {
     console.error(`not a browser check and not in NOT_BROWSER: ${unknown.join(", ")}`);
     process.exit(1);
