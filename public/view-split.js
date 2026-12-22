@@ -10,12 +10,12 @@
 
 import { laysOutPanes } from "./sidebar-drag.js?v=1.4.84";
 
-export const MAX_TILES = 6;
+export const MAX_TILES = 16;
 export const VIEW_SPLIT_STORAGE_KEY = "herdrbridge-view-split";
 
 // The cell space layoutRects lays the tiles out in, as Herdr's own layout
-// gives each pane a rect in terminal cells. Large enough that six tiles each
-// have room for a terminal.
+// gives each pane a rect in terminal cells. Large enough that MAX_TILES in one
+// row or column each get a whole share of it.
 export const VIEW_AREA = { x: 0, y: 0, width: 240, height: 80 };
 
 const DIRS = ["right", "down"];

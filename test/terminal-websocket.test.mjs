@@ -5,6 +5,7 @@ import WebSocket from "ws";
 import { createHerdrHttpServer } from "../src/http-server.mjs";
 import { PaneAttachments } from "../src/pane-attachments.mjs";
 import { MAX_WATCHED_CONVERSATIONS, MAX_WATCHED_PROMPTS, deliveredLedger } from "../src/terminal-websocket.mjs";
+import { MAX_TILES } from "../public/view-split.js";
 
 async function fixture(context, overrides = {}, { attachments = null, prompts = null } = {}) {
   let output = "prompt";
@@ -363,8 +364,7 @@ test("one socket keeps only a few panes attached at once", async context => {
 });
 
 test("one socket watches the prompt cards and conversations of a split's every Chat cell, and refuses past a few more", async context => {
-  // a view split shows at most 6 tiles (public/view-split.js, MAX_TILES)
-  assert.ok(MAX_WATCHED_PROMPTS >= 6 && MAX_WATCHED_CONVERSATIONS >= 6);
+  assert.ok(MAX_WATCHED_PROMPTS > MAX_TILES && MAX_WATCHED_CONVERSATIONS > MAX_TILES);
   const watching = new Set();
   const prompts = {
     watch(paneId) { watching.add(paneId); return () => watching.delete(paneId); },

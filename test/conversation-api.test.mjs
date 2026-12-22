@@ -1,4 +1,5 @@
 import test from "node:test";
+import { MAX_TILES } from "../public/view-split.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -197,14 +198,15 @@ test("a watched conversation announces an append over the terminal socket; unwat
   assert.equal(app.conversationMonitor.running, false);
 });
 
-test("a socket watches at most eight conversations: a split's every Chat cell, and two to spare", async (context) => {
+test("a socket watches only so many conversations: a split's every Chat cell, and two to spare", async (context) => {
   const { origin } = await fixture(context);
   const client = await socket(origin);
   context.after(() => client.ws.terminate());
   await client.wait((message) => message.type === "ready");
-  for (const pane of ["a", "b", "c", "d", "e", "f", "g", "h", "i"]) client.send({ type: "watch-conversation", paneId: pane });
+  const panes = Array.from({ length: MAX_TILES + 3 }, (_, index) => `w1:p${index + 1}`);
+  for (const pane of panes) client.send({ type: "watch-conversation", paneId: pane });
   const refused = await client.wait((message) => message.type === "conversation-unavailable");
-  assert.deepEqual(refused, { type: "conversation-unavailable", pane_id: "i", code: "busy" });
+  assert.deepEqual(refused, { type: "conversation-unavailable", pane_id: panes.at(-1), code: "busy" });
 });
 
 test("the monitor stats remote files more slowly, reports unavailability, and runs no timer unwatched", async () => {

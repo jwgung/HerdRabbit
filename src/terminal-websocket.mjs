@@ -6,12 +6,12 @@ const MAX_PENDING_ATTACHES = 4;
 const MAX_ATTACHED_PANES = 4;
 // Conversations one socket may watch for changes, and panes whose prompt card
 // it hears of. Each watch holds a file or screen watcher on the server, so a
-// socket keeps only a few: a page watches the pane it shows, and in a split
-// every Chat cell's (a view split has up to 6 tiles), with two to spare for
+// socket keeps only so many: a page watches the pane it shows, and in a split
+// every Chat cell's (a view split has up to 16 tiles), with two to spare for
 // the moment the focus moves between cells. Past this a watch is refused
 // ("busy") and the page reads on its own now and then instead.
-export const MAX_WATCHED_CONVERSATIONS = 8;
-export const MAX_WATCHED_PROMPTS = 8;
+export const MAX_WATCHED_CONVERSATIONS = 18;
+export const MAX_WATCHED_PROMPTS = 18;
 // Messages delivered (or on their way) by the key the page gave them, so one
 // the page sends again after its acknowledgement did not come is typed once.
 // A key counts only with the same sign-in, pane and words: any other message
