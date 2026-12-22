@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, realpath, rm, utimes } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, stat, utimes } from "node:fs/promises";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -508,13 +508,25 @@ test("a read waits in the queue no longer than the timeout: later ones answer bu
 test("a queue over its cap answers busy at once", async (context) => {
   const { path, fixture } = await world(context);
   fixture.session(SESSION);
-  const store = open(context, { path, timeoutMs: 300, createWorker: () => new FakeWorker() });
+  const worker = new FakeWorker();
+  // Each read looks at the database file before it is queued. Real looks end in
+  // any order, and the last call could be queued before an earlier one, which is
+  // then the one over the cap: a fixed answer keeps the calls in their order.
+  const info = await stat(path);
+  // Time stands still until it is ticked: an answer before that waited for no timeout.
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = open(context, { path, timeoutMs: 300, statFile: async () => info, createWorker: () => worker });
   // one read runs (never answered), WORKER_QUEUE_MAX wait behind it
-  const waiting = Array.from({ length: WORKER_QUEUE_MAX + 1 }, () => store.page(SESSION).then(() => "ok", (error) => error.reason));
-  const started = performance.now();
+  let settled = 0;
+  const waiting = Array.from({ length: WORKER_QUEUE_MAX + 1 }, () => store.page(SESSION)
+    .then(() => "ok", (error) => error.reason).finally(() => { settled += 1; }));
   const over = await store.page(SESSION).then(() => "ok", (error) => error.reason);
   assert.equal(over, "opencode_busy");
-  assert.ok(performance.now() - started < 100, "answered at once, not after a timeout");
+  // every answer already given is in by the next turn of the event loop
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, 0, "only the read over the cap was answered");
+  assert.equal(worker.sent.length, 1, "one read runs, the others wait");
+  context.mock.timers.tick(300);
   assert.deepEqual(new Set(await Promise.all(waiting)), new Set(["opencode_busy"]));
 });
 

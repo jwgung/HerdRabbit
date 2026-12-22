@@ -381,7 +381,6 @@ try {
 
     // 6. Two tabs of one workspace, each alone: Apply to Herdr shows, and a
     // refusal is said with the split view kept.
-    await page.locator('.pane-button[data-pane-id="w1:p3"]').scrollIntoViewIfNeeded();
     await page.locator('.pane-button[data-pane-id="w1:p3"]').click();
     await page.locator("#terminal-xterm .xterm").waitFor({ state: "visible" });
     source = await box(page, tabRow("w1:p4"));
@@ -461,8 +460,10 @@ try {
       document.querySelectorAll(".pane-grid.is-view:not([hidden]) .pane-grid-cell").length === wanted, count);
     const focusedTile = (paneId) => page.waitForFunction((id) =>
       document.querySelector(`.pane-grid.is-view .pane-grid-cell[data-pane-id="${id}"]`)?.classList.contains("is-focused"), paneId);
+    // A snapshot read may draw the sidebar anew at any time. click() scrolls the
+    // row into view and finds it again when it was replaced meanwhile;
+    // scrollIntoViewIfNeeded() before it fails on the replaced row instead.
     const openAlone = async (paneId) => {
-      await page.locator(`.pane-button[data-pane-id="${paneId}"]`).scrollIntoViewIfNeeded();
       await page.locator(`.pane-button[data-pane-id="${paneId}"]`).click();
       await page.locator("#terminal-xterm .xterm").waitFor({ state: "visible" });
     };
@@ -638,7 +639,6 @@ try {
 
     // 4. A sidebar row of a tile focuses it; another pane opens alone, with
     // Back to split view; ⤢ opens a tile alone the same way.
-    await page.locator('.pane-button[data-pane-id="w2:p1"]').scrollIntoViewIfNeeded();
     await page.locator('.pane-button[data-pane-id="w2:p1"]').click();
     await focusedTile("w2:p1");
     assert.equal(await page.locator(".pane-grid.is-view").isVisible(), true, "still the view split");
