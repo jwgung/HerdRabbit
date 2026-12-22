@@ -290,7 +290,9 @@ try {
       await pane.locator(".wbs-back").click();
       await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
     }
-    // the Terminal lens has its composer back
+    // the box's button goes to the Terminal lens, which has its composer back
+    // (the desktop's polling check above left it in Terminal)
+    if (!mobile) await showLens(page, "chat");
     await closed.getByRole("button", { name: "Show terminal" }).click();
     await page.waitForFunction(() => document.querySelector(".terminal-stage").dataset.lens === "terminal");
     assert.equal(await closed.isVisible(), false);
