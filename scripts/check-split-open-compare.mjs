@@ -80,6 +80,19 @@ async function open(browser, url, hover) {
     };
     requestAnimationFrame(look);
   }), ids);
+  // How long the page is held up at most in the 2.5 s after the screen is shown.
+  times.stall = await page.evaluate(() => new Promise((resolve) => {
+    const began = performance.now();
+    let last = began;
+    let longest = 0;
+    const tick = () => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+      if (now - began > 2_500) resolve(Math.round(longest)); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
   await context.close();
   return times;
 }
@@ -88,11 +101,11 @@ const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.l
 for (const [renderer, args] of [["webgl", []], ["dom", ["--disable-webgl"]]]) {
   const browser = await chromium.launch({ args: ["--no-sandbox", ...args] });
   try {
-    for (const [herdr, times] of [["herdr-0ms", [0, 0, 0]], ["herdr-25/15/25ms", [25, 15, 25]]]) {
+    for (const [herdr, times] of [["herdr-25/15/25ms", [25, 15, 25]]]) {
       const main = await serve(before, false, times);
       const branch = await serve(here.replace(/\/$/u, ""), true, times);
       const rows = { main: [], branch: [], "branch-hover": [] };
-      for (let round = 0; round < 6; round += 1) {
+      for (let round = 0; round < 5; round += 1) {
         const seen = { main: await open(browser, main.url, false), branch: await open(browser, branch.url, false) };
         await delay(2_200);
         seen["branch-hover"] = await open(browser, branch.url, true);
@@ -101,7 +114,7 @@ for (const [renderer, args] of [["webgl", []], ["dom", ["--disable-webgl"]]]) {
         if (round > 0) for (const name of Object.keys(rows)) rows[name].push(seen[name]);
       }
       for (const [name, list] of Object.entries(rows)) {
-        console.log(`timing ${renderer} ${herdr} ${name} ${JSON.stringify(Object.fromEntries(["handler", "frame", "all"].map((key) => [key, median(list.map((item) => item[key]))])))} all=[${list.map((item) => item.all)}]`);
+        console.log(`timing ${renderer} ${herdr} ${name} ${JSON.stringify(Object.fromEntries(["handler", "frame", "all", "stall"].map((key) => [key, median(list.map((item) => item[key]))])))} all=[${list.map((item) => item.all)}]`);
       }
       await main.close();
       await branch.close();
