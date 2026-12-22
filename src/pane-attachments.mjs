@@ -2,19 +2,30 @@
 // real pseudo-terminal per pane, shared by every browser that has the pane open.
 // Ported from herdr-web-ui (MIT), server/index.ts (attachments) and
 // server/pty/pty-host.mjs, without its Bun sidecar: node-pty runs in this process.
-import { AttachOutputTail, attachEnd, isAttachPreamble, isRefusing } from "./attach-output.mjs";
+import { AttachOutputTail, attachEnd, isAttachPreamble, isRefusing, mayBeRefusal } from "./attach-output.mjs";
 import {
   OUTPUT_HARD_BYTES, OUTPUT_HIGH_BYTES, OUTPUT_STALL_MS, OutputWindow, ReplayBuffer,
 } from "./output-window.mjs";
 
 export const MAX_REPLAY_BYTES = 256 * 1024;
 const PANE_GONE_CODES = new Set(["pane_not_found", "pane_not_restored", "no_terminal"]);
+// How long HerdRabbit keeps a pane's attach once its last screen left it
+// (options.lingerMs; src/index.mjs). Opening a split, or going back from one,
+// leaves a pane on one socket and opens it on another moments later: ending
+// the attach in between means waiting for the old process to exit, looking the
+// terminal up, starting another and holding its first bytes. It is short
+// because herdr has one attach slot per terminal, and the pane keeps the size
+// the page gave it, until the attach ends.
+export const ATTACH_LINGER_MS = 2_000;
 export const ATTACH_DEFAULTS = Object.freeze({
+  // 0: a pane nobody has open any more is let go at once (see ATTACH_LINGER_MS).
+  lingerMs: 0,
   retryForMs: 20_000,
   retryMs: 50,
   retryMaxMs: 500,
   // A refused attach says so within milliseconds of its first bytes; those are
-  // held this long so a refusal is never painted into the terminal.
+  // held this long so a refusal is never painted into the terminal. A screen,
+  // which starts as no refusal does, is let through at once.
   holdMs: 100,
   refusalExitMs: 2_000,
   // How often a terminal another client holds is tried again.
@@ -130,6 +141,12 @@ export class PaneAttachments {
   async attach(client, paneId, { cols, rows, keepSize = false }) {
     if (!validSize(cols) || !validSize(rows)) throw new RangeError("cols and rows must be integers in 1..1000");
     const observing = client.mode === "observe" || keepSize;
+    // A kept attach is not joined, but ended for one of its own, by a client
+    // that keeps the pane's size (the kept one has the grid its last screen
+    // set), nor where the screen could come out incomplete: the replay has lost
+    // its beginning, and the size stays, so herdr would not draw it all again.
+    const kept = this.#attachments.get(paneId);
+    if (kept?.linger && (observing || (kept.replay.trimmed && kept.cols === cols && kept.rows === rows))) this.#close(paneId);
     this.#waiting.set(paneId, (this.#waiting.get(paneId) ?? 0) + 1);
     let attachment;
     try {
@@ -173,22 +190,43 @@ export class PaneAttachments {
     this.#own(paneId, client);
   }
 
-  detach(client, paneId) {
+  // `keep: false` ends the attach at once when this was its last client.
+  detach(client, paneId, { keep = true } = {}) {
     this.#windowsOf(client).delete(paneId);
     const attachment = this.#attachments.get(paneId);
     if (!attachment) return;
     attachment.clients.delete(client);
     attachment.stalled.delete(client);
     attachment.sizes.delete(client);
-    if (attachment.clients.size === 0) { this.#close(paneId); return; }
+    if (attachment.clients.size === 0) {
+      if (keep) this.#leave(paneId);
+      else this.#close(paneId);
+      return;
+    }
     if (attachment.owner === client) this.#handOff(paneId);
     this.#reconcile(paneId);
   }
 
-  detachAll(client) {
+  detachAll(client, options) {
     for (const [paneId, attachment] of this.#attachments) {
-      if (attachment.clients.has(client)) this.detach(client, paneId);
+      if (attachment.clients.has(client)) this.detach(client, paneId, options);
     }
+  }
+
+  // The last client left: a live attach is kept for options.lingerMs, for one
+  // about to open the pane again; any other ends now.
+  #leave(paneId) {
+    const attachment = this.#attachments.get(paneId);
+    if (!(this.options.lingerMs > 0) || this.#stopped || !attachment.ready || attachment.held) {
+      this.#close(paneId);
+      return;
+    }
+    attachment.owner = null;
+    clearTimeout(attachment.linger);
+    attachment.linger = setTimeout(() => this.#close(paneId), this.options.lingerMs);
+    attachment.linger.unref?.();
+    // Its last client may have been behind: nobody holds the output back now.
+    this.#reconcile(paneId);
   }
 
   // Typing goes straight to the pty, from a client that may type, once herdr took the attach.
@@ -273,7 +311,7 @@ export class PaneAttachments {
 
   #stopSlowClient(client) {
     if (client.closed) return;
-    this.detachAll(client);
+    this.detachAll(client, { keep: false });
     client.close(4002, "Terminal output stalled");
   }
 
@@ -356,6 +394,7 @@ export class PaneAttachments {
     clearTimeout(attachment.retry);
     clearTimeout(attachment.relookup);
     clearTimeout(attachment.stallCheck);
+    clearTimeout(attachment.linger);
     // Nobody is left to send a batch still gathering to.
     attachment.output?.cancel();
     attachment.closed = true;
@@ -374,9 +413,18 @@ export class PaneAttachments {
   // one pty: two would leave an orphan streaming into the survivor.
   #ensure(paneId, cols, rows, observing) {
     const existing = this.#attachments.get(paneId);
-    if (existing) return Promise.resolve(existing);
+    if (existing) {
+      clearTimeout(existing.linger);
+      existing.linger = undefined;
+      return Promise.resolve(existing);
+    }
     const pending = this.#pending.get(paneId);
     if (pending) return pending;
+    // A pane only kept for a moment never takes the place of one being opened.
+    if (this.#attachments.size + this.#pending.size >= this.options.maxAttachments) {
+      const spare = [...this.#attachments].find(([, attachment]) => attachment.linger)?.[0];
+      if (spare !== undefined) this.#close(spare);
+    }
     if (this.#attachments.size + this.#pending.size >= this.options.maxAttachments) {
       return Promise.reject(Object.assign(new Error("Too many terminals are open"), { code: "too_many_attachments" }));
     }
@@ -600,11 +648,14 @@ export class PaneAttachments {
             took();
           }, options.refusalExitMs);
           held += data;
-          if (!holding && !isAttachPreamble(held)) {
-            holding = true;
-            heldSince = Date.now();
-            holdTimer = setTimeout(took, options.holdMs);
-          }
+          if (isAttachPreamble(held)) return;
+          const refusal = mayBeRefusal(held);
+          if (holding && refusal) return;
+          if (!holding) heldSince = Date.now();
+          holding = true;
+          clearTimeout(holdTimer);
+          if (refusal) holdTimer = setTimeout(took, options.holdMs);
+          else took();
         },
         onExit: ended,
       });

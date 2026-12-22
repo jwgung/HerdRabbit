@@ -75,6 +75,10 @@ export class ReplayBuffer {
 
   constructor(limit) { this.limit = limit; }
 
+  // Whether output has already fallen out of the tail: the replay may then
+  // miss rows drawn long ago and not drawn again since.
+  trimmed = false;
+
   // Keeps a bounded UTF-8 tail, never starting inside a code point or a control sequence.
   append(data) {
     const bytes = Buffer.from(this.#tail + data);
@@ -87,6 +91,7 @@ export class ReplayBuffer {
       this.#tail += data;
       return;
     }
+    this.trimmed = true;
     const cut = bytes.subarray(0, start).toString("utf8");
     for (const [, params, state] of cut.matchAll(PRIVATE_MODES)) {
       for (const mode of params.split(";").filter(Boolean)) {

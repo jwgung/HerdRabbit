@@ -158,9 +158,12 @@ export function createPaneViews(deps) {
   // read begun before forgetPaneLayout (a split, a zoom), which may show the tab
   // as it was. `loadingKey` is the read in flight: one for another tab does not
   // hold up this tab's read, and its answer, should the tab no longer be
-  // selected, is dropped.
+  // selected, is dropped. `known` keeps the last layout read of each tab, by
+  // its key, so a tab opened again is drawn as it last was at once, and as it
+  // is now when its read answers.
   const PANE_LAYOUT_MAX_AGE_MS = 3_000;
-  const paneLayout = { key: "", tabId: null, layout: undefined, at: 0, loadingKey: null, reads: 0, latest: new Map() };
+  const MAX_KNOWN_LAYOUTS = 32;
+  const paneLayout = { key: "", tabId: null, layout: undefined, at: 0, loadingKey: null, reads: 0, latest: new Map(), known: new Map() };
 
   function paneLayoutFor(tabId) {
     const paneIds = panesOfTab(tabId).map((pane) => idOf(pane, "pane_id", "id"));
@@ -184,14 +187,23 @@ export function createPaneViews(deps) {
           // A failed read keeps what was known of the same tab.
           const known = layout ?? (paneLayout.tabId === tabId ? paneLayout.layout ?? null : null);
           Object.assign(paneLayout, { key, tabId, layout: known, at: Date.now() });
+          rememberLayout(key, known);
           if (JSON.stringify(known) !== before) renderPaneViews();
         });
     }
-    return paneLayout.tabId === tabId ? paneLayout.layout : undefined;
+    return paneLayout.tabId === tabId ? paneLayout.layout : paneLayout.known.get(key);
+  }
+
+  function rememberLayout(key, layout) {
+    paneLayout.known.delete(key);
+    if (!layout) return;
+    paneLayout.known.set(key, layout);
+    if (paneLayout.known.size > MAX_KNOWN_LAYOUTS) paneLayout.known.delete(paneLayout.known.keys().next().value);
   }
 
   function forgetPaneLayout() {
     paneLayout.latest.clear();
+    paneLayout.known.clear();
     paneLayout.loadingKey = null;
     paneLayout.at = 0;
     paneLayout.key = "";
