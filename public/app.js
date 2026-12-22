@@ -1027,6 +1027,8 @@ const attachedTerminal = createAttachedTerminal({
   xterm,
   fontSize: state.terminalFontSize,
   renderer: readTerminalRenderer(panePreferenceStorage),
+  // Going into a split does not wait for this one's WebGL to be let go.
+  webglGoesLater: true,
   // A pane that cannot attach is mirrored from the polled screen instead.
   onFallback: (paneId, problem) => {
     attachTracker.failed(paneId, problem);

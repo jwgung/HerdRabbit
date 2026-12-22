@@ -690,6 +690,8 @@ export function createPaneGrid({ host, xterm, credentials, fontSize, menuFor, on
         // herdr's capability queries as typing.
         keepSize: !sizing(),
         quietReplies: true,
+        webglStartsLater: true,
+        webglGoesLater: true,
         ...(fit && !view ? { minCols: MIN_ATTACH_COLS, minRows: MIN_ATTACH_ROWS, resizeDelay: FIT_RESIZE_DELAY_MS } : {}),
         // A pinch on a cell that keeps its pane's size sizes the grid's text;
         // on one that sizes its pane, the terminal font.
