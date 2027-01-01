@@ -401,6 +401,25 @@ try {
     herdr.asking = false;
     await input.fill("");
 
+    // A physical key typed in the composer takes the held Ctrl, as the bar goes;
+    // Show and Hide are kept across a reload.
+    if (mobile) {
+      await input.focus();
+      herdr.sent.length = 0;
+      await bar.locator('[data-modifier="ctrl"]').click();
+      await input.focus();
+      await page.keyboard.press("c");
+      await bar.waitFor({ state: "hidden" });
+      await page.waitForTimeout(200);
+      assert.deepEqual(keysSent(), ["ctrl+c"], "a physical key with Ctrl held");
+      for (const [mode, shown] of [["show", true], ["hide", false]]) {
+        await page.evaluate((value) => localStorage.setItem("herdrbridge-key-bar-shown", value), mode);
+        await page.reload();
+        await page.waitForFunction(() => document.querySelector("#quick-keys button"));
+        assert.equal(await page.evaluate(() => document.body.classList.contains("shows-key-bar")), shown, `${mode} after a reload`);
+      }
+    }
+
     assert.deepEqual(errors, [], "no script errors");
     await context.close();
     console.log(`ok: ${mobile ? "phone" : "desktop"}`);

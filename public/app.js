@@ -415,6 +415,9 @@ document.addEventListener("keydown", (event) => {
   if (physicalKeyboardSeen || !looksLikePhysicalKey(event)) return;
   physicalKeyboardSeen = true;
   syncKeyBarShown();
+  // In the terminal panel this key takes the modifier held on the bar
+  // (key-bar.js); anywhere else nothing does, and it would stay on unseen.
+  if (!elements.terminalPanel.contains(event.target)) releaseHiddenKeyModifiers();
 }, { capture: true, passive: true });
 
 function usesTouchInputEnvironment() {
@@ -431,7 +434,6 @@ function usesTouchInputEnvironment() {
 // keyBarShown). Elsewhere Esc, Ctrl and the arrows are typed, and the terminal
 // gets that room.
 function syncKeyBarShown() {
-  // a choice this browser cannot keep still holds for the page
   document.body.classList.toggle("shows-key-bar", keyBarShown({
     mode: keyBarShownMode, primaryTouch: primaryTouchMedia.matches, physicalKeyboard: physicalKeyboardSeen,
   }));
@@ -441,9 +443,7 @@ primaryTouchMedia.addEventListener("change", () => {
   syncKeyBarShown();
   releaseHiddenKeyModifiers();
 });
-// A Ctrl, Alt or Shift held on a bar that went away would stay on unseen. A
-// physical key that takes the bar away does not come here: it is the key the
-// held modifier waits for.
+// A Ctrl, Alt or Shift held on a bar that went away would stay on unseen.
 function releaseHiddenKeyModifiers() {
   if (!document.body.classList.contains("shows-key-bar")) clearKeyModifiers();
 }

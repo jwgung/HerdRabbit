@@ -219,8 +219,11 @@ try {
         assert.equal(await barShown(), shown, `${label} takes effect at once`);
         assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-key-bar-shown")), stored);
       }
+      if (mobile) await ctrl.evaluate((button) => button.click());
       await page.keyboard.press("a");
       assert.equal(await barShown(), false, "a physical keyboard hides Auto's bar");
+      // Typed away from the terminal, that key takes no modifier: it is let go.
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "false");
       await page.locator("#settings-edit-keys").click();
       await page.locator("#key-bar-dialog").waitFor({ state: "visible" });
       const enterChoice = page.locator("#key-bar-enter");
