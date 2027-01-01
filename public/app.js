@@ -437,7 +437,16 @@ function syncKeyBarShown() {
   }));
 }
 syncKeyBarShown();
-primaryTouchMedia.addEventListener("change", syncKeyBarShown);
+primaryTouchMedia.addEventListener("change", () => {
+  syncKeyBarShown();
+  releaseHiddenKeyModifiers();
+});
+// A Ctrl, Alt or Shift held on a bar that went away would stay on unseen. A
+// physical key that takes the bar away does not come here: it is the key the
+// held modifier waits for.
+function releaseHiddenKeyModifiers() {
+  if (!document.body.classList.contains("shows-key-bar")) clearKeyModifiers();
+}
 
 function clearSidebarAnimationState() {
   window.clearTimeout(sidebarAnimationTimer);
@@ -717,6 +726,7 @@ const {
     keyBarShownMode = mode;
     writeKeyBarShownMode(panePreferenceStorage, mode);
     syncKeyBarShown();
+    releaseHiddenKeyModifiers();
   },
   showPasskeys: (...args) => showPasskeys(...args),
   showSessions: (...args) => showSessions(...args),

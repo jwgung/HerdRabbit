@@ -206,6 +206,13 @@ try {
       assert.deepEqual(await barChoices.locator("button").allTextContents(), ["Auto", "Show", "Hide"]);
       assert.deepEqual(await pressed(barChoices), ["Auto"]);
       assert.equal(await barShown(), mobile, "Auto shows the bar on a touch screen only");
+      // A modifier held on the bar does not stay on once the bar is hidden.
+      await barChoices.getByRole("button", { name: "Show", exact: true }).click();
+      const ctrl = page.locator('#quick-keys [data-modifier="ctrl"]');
+      await ctrl.evaluate((button) => button.click());
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "true");
+      await barChoices.getByRole("button", { name: "Hide", exact: true }).click();
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "false", "hiding the bar lets its held modifier go");
       for (const [label, stored, shown] of [["Show", "show", true], ["Hide", "hide", false], ["Auto", "auto", mobile]]) {
         await barChoices.getByRole("button", { name: label, exact: true }).click();
         assert.deepEqual(await pressed(barChoices), [label]);
