@@ -20,7 +20,7 @@ const OPEN_PANES_IN_HINTS = Object.freeze({
 
 // What each "Key bar" choice does, under the choice.
 const KEY_BAR_SHOWN_HINTS = Object.freeze({
-  auto: "Shown on a touch screen until a physical keyboard types on the page.",
+  auto: "Shown on a phone or tablet until a physical keyboard types on the page.",
   show: "Always shown under the terminal.",
   hide: "Never shown.",
 });
