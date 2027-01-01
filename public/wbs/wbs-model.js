@@ -10,8 +10,6 @@ const LIFECYCLE_ACTIVE = "\u{C9C4}\u{D589}";
 const LIFECYCLE_DONE = "\u{C885}\u{B8CC}";
 const LIFECYCLE_STOPPED = "\u{C911}\u{B2E8}";
 
-const MINUTE = 60_000;
-
 export const FLAG_LABELS = Object.freeze({
   "needs-decision": "Needs decision",
   stalled: "Stalled",
@@ -194,132 +192,7 @@ export function storyGroups(tasks) {
   return [...groups.values()];
 }
 
-// The spans a Step's bar is drawn with, from the times plan-status recorded
-// only: done from start to finish, in progress from start to now, blocked or
-// failed from start to the stop (run) and from the stop to now (stop). A Step
-// not started has none; no time is guessed.
-export function stepSegments(step, now) {
-  const started = time(step?.started_at);
-  switch (step?.state) {
-    case "DONE": {
-      const finished = time(step.finished_at);
-      return started !== null && finished !== null ? [{ start: started, end: Math.max(started, finished), tone: "done" }] : [];
-    }
-    case "IN_PROGRESS":
-      return started !== null ? [{ start: started, end: Math.max(started, now), tone: "run" }] : [];
-    case "BLOCKED":
-    case "FAILED": {
-      const stopped = time(step.blocker?.since) ?? time(step.failed_at) ?? now;
-      const segments = [];
-      if (started !== null && started < stopped) segments.push({ start: started, end: stopped, tone: "run" });
-      segments.push({ start: stopped, end: Math.max(now, stopped), tone: "stop" });
-      return segments;
-    }
-    default:
-      return [];
-  }
-}
-
-export function taskSpan(task, now) {
-  const segments = taskSteps(task).flatMap((step) => stepSegments(step, now));
-  if (!segments.length) return null;
-  return { start: Math.min(...segments.map((s) => s.start)), end: Math.max(...segments.map((s) => s.end)) };
-}
-
-const MIN_RANGE = 30 * MINUTE;
-// How far back the gantt opens at most: a Step left running for days (an
-// imported Task) is cut at the left edge rather than squeezing today's bars.
-const RECENT = 24 * 60 * MINUTE;
-
-// The time the gantt opens on: from the first recorded start of the Tasks in
-// progress (within the last day) to now, so an old finished Task, or a Step
-// left running for days, does not squeeze today's bars. With none in
-// progress, every Task's recorded time. A little room is left after now so
-// its line is not on the edge.
-export function ganttRange(tasks, now) {
-  const list = array(tasks);
-  const active = list.filter(isActiveTask);
-  const segments = (active.length ? active : list).flatMap((task) => taskSteps(task).flatMap((step) => stepSegments(step, now)));
-  const starts = segments.map((segment) => segment.start);
-  const recent = active.length ? starts.filter((at) => at >= now - RECENT) : starts;
-  let start = recent.length ? Math.min(...recent) : starts.length ? Math.max(...starts) : now - MIN_RANGE;
-  let end = Math.max(now, ...segments.map((segment) => segment.end));
-  if (end - start < MIN_RANGE) start = end - MIN_RANGE;
-  end += Math.max(2 * MINUTE, (end - start) * 0.03);
-  return { start, end };
-}
-
-// The widths the gantt zooms through (as plan-status's TUI steps its scale).
-export const GANTT_WIDTHS = Object.freeze([30, 60, 180, 360, 720, 1440, 4320, 10080].map((minutes) => minutes * MINUTE));
-// How far one move goes: this share of the width shown.
-const MOVE_SHARE = 0.25;
-
-// The time shown: the automatic range (ganttRange) unless the user zoomed
-// (`width`: one of GANTT_WIDTHS) or moved (`shift`: moves, minus earlier).
-// A zoomed range ends where the automatic one does, so now stays in sight
-// until it is moved.
-export function viewRange(auto, { width = null, shift = 0 } = {}) {
-  const span = Number.isFinite(width) && width > 0 ? width : auto.end - auto.start;
-  const end = auto.end + (Number.isFinite(shift) ? shift : 0) * span * MOVE_SHARE;
-  return { start: end - span, end };
-}
-
-// The next width zooming in (smaller) or out (larger) from the one shown;
-// null when there is none further.
-export function nextWidth(shown, direction) {
-  if (direction === "in") return [...GANTT_WIDTHS].reverse().find((width) => width < shown - MINUTE) ?? null;
-  return GANTT_WIDTHS.find((width) => width > shown + MINUTE) ?? null;
-}
-
-// "30m", "6h", "3d", "1w": the width shown.
-export function widthLabel(span) {
-  const minutes = Math.round(span / MINUTE);
-  if (minutes >= 10080 && minutes % 10080 === 0) return `${minutes / 10080}w`;
-  return formatMinutes(minutes);
-}
-
-// Where a span sits on the gantt, as fractions of its width (0..1), clipped to
-// the range; null when it is wholly outside.
-export function placeSpan(range, start, end) {
-  const width = range.end - range.start;
-  if (!(width > 0) || end < range.start || start > range.end) return null;
-  const left = Math.max(0, (start - range.start) / width);
-  const right = Math.min(1, (end - range.start) / width);
-  return { left, width: Math.max(0, right - left) };
-}
-
-const TICK_MINUTES = [5, 10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080];
 const pad2 = (n) => String(n).padStart(2, "0");
-
-// Marks along the time axis: at most `most` of them, on round local times
-// ("14:30"; whole days as "12-14").
-export function timeTicks(range, most = 6) {
-  const span = range.end - range.start;
-  if (!(span > 0)) return [];
-  const minutes = TICK_MINUTES.find((step) => span / (step * MINUTE) <= most) ?? TICK_MINUTES.at(-1);
-  const step = minutes * MINUTE;
-  const first = new Date(range.start);
-  first.setSeconds(0, 0);
-  if (minutes >= 1440) {
-    first.setHours(0, 0);
-  } else if (minutes >= 60) {
-    first.setMinutes(0);
-    first.setHours(Math.floor(first.getHours() / (minutes / 60)) * (minutes / 60));
-  } else {
-    first.setMinutes(Math.floor(first.getMinutes() / minutes) * minutes);
-  }
-  const ticks = [];
-  for (let at = first.getTime(); at <= range.end; at += step) {
-    if (at < range.start) continue;
-    const date = new Date(at);
-    ticks.push({
-      at,
-      left: (at - range.start) / span,
-      label: minutes >= 1440 ? `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` : `${pad2(date.getHours())}:${pad2(date.getMinutes())}`,
-    });
-  }
-  return ticks;
-}
 
 // A clock time for the record ("14:05", or "12-13 14:05" another day).
 export function clockText(value, now) {

@@ -1,6 +1,6 @@
 // Browser check of the WBS lens: a pane whose foreground program is `wbs`
 // (plan-status's TUI) offers WBS | Terminal in its header, and the WBS shows
-// plan-status's own list: a gantt or a table on a desktop, Task cards, a
+// plan-status's own list: a table on a desktop, Task cards, a
 // Task's Steps and one Step's record on a phone. Runs against a fake herdr and
 // a fake plan-status.mjs that prints test/fixtures/wbs-list.json (its times
 // moved to end now). WBS_LENS_SCREENSHOTS=<folder> keeps pictures of each screen.
@@ -122,78 +122,42 @@ try {
     assert.equal(await pane.locator("b").count(), 0, "no markup from the record");
 
     if (!mobile) {
-      await pane.locator(".wbs-gantt").waitFor({ state: "visible" });
-      assert.equal(await pane.locator(".wbs-gantt-row.is-task").count(), list.length);
-      assert.equal(await pane.locator(".wbs-now").count(), 1);
-      // every Task opens folded, a Task in progress too; the arrows open the Steps (the table shares that choice)
-      assert.equal(await pane.locator(".wbs-gantt .wbs-step-open").count(), 0, "no Step is shown before an arrow is pressed");
-      const arrows = pane.locator(".wbs-gantt .wbs-task-toggle");
+      await pane.locator(".wbs-table").waitFor({ state: "visible" });
+      assert.equal(await pane.locator(".wbs-table tbody tr.is-task").count(), list.length);
+      assert.equal(await pane.locator(".wbs-pane .settings-choice").count(), 0, "no view switch or time controls");
+      // every Task opens folded, a Task in progress too; the arrows open the Steps
+      assert.equal(await pane.locator(".wbs-table .wbs-step-open").count(), 0, "no Step is shown before an arrow is pressed");
+      const arrows = pane.locator(".wbs-table .wbs-task-toggle");
       assert.equal(await arrows.count(), list.length);
       for (let index = 0; index < list.length; index += 1) {
         assert.equal(await arrows.nth(index).getAttribute("aria-expanded"), "false");
         await arrows.nth(index).click();
       }
-      assert.equal(await pane.locator('.wbs-gantt .wbs-task-toggle[aria-expanded="true"]').count(), list.length);
-      assert.ok(await pane.locator(".wbs-bar.is-done").count() > 10);
-      assert.equal(await pane.locator(".wbs-bar.is-stop").count(), 1, "the blocked step is red from where it stopped");
-      // today's bars are not squeezed by the finished task: the newest in-progress bar is wide enough to see
-      const widths = await pane.locator(".wbs-bar.is-run").evaluateAll((bars) => bars.map((bar) => bar.getBoundingClientRect().width));
-      assert.ok(widths.length >= 1 && Math.max(...widths) > 20, `run bars: ${widths}`);
+      assert.equal(await pane.locator('.wbs-table .wbs-task-toggle[aria-expanded="true"]').count(), list.length);
       // the issue's number and the pull request's, small beside the name: links, since the name is a separate button
-      const task2Refs = pane.locator('.wbs-gantt-row.is-task:has([data-key="demo-repo/task-2"]) .wbs-refs');
+      const task2Refs = pane.locator('.wbs-table tr.is-task:has([data-key="demo-repo/task-2"]) .wbs-refs');
       assert.equal((await task2Refs.locator(".wbs-ref").allInnerTexts()).join(" "), "#2 PR #102");
       assert.equal(await task2Refs.locator("a.is-issue").getAttribute("href"), "https://example.com/issues/2");
       assert.equal(await task2Refs.locator("a.is-pr").getAttribute("href"), "https://example.com/pull/102");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr").count(), 4, "a Task with no pull request shows none");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-done").innerText(), "PR #101");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-ref.is-pr.tone-stop").innerText(), "PR #103");
-      assert.equal(await pane.locator(".wbs-gantt .wbs-plan-open a").count(), 0, "no link inside a button");
+      assert.equal(await pane.locator(".wbs-table .wbs-ref.is-pr").count(), 4, "a Task with no pull request shows none");
+      assert.equal(await pane.locator(".wbs-table .wbs-ref.is-pr.tone-done").innerText(), "PR #101");
+      assert.equal(await pane.locator(".wbs-table .wbs-ref.is-pr.tone-stop").innerText(), "PR #103");
+      assert.equal(await pane.locator(".wbs-table .wbs-plan-open a").count(), 0, "no link inside a button");
       // the numbers give way before a Task's name does: every name keeps room for a few words
-      const nameWidths = await pane.locator(".wbs-gantt-row.is-task .wbs-plan-open").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
+      const nameWidths = await pane.locator(".wbs-table tr.is-task .wbs-plan-open").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().width));
       assert.ok(nameWidths.every((width) => width >= 100), `name widths ${nameWidths}`);
       // the numbers are never hidden: every Task row with an issue or pull request shows them, with width
-      for (const view of ["gantt", "table"]) {
-        if (view === "table") { await pane.locator('.settings-choice[data-mode="table"]').click(); await pane.locator(".wbs-table").waitFor({ state: "visible" }); }
-        const rows = await pane.locator(view === "gantt" ? ".wbs-gantt-row.is-task" : ".wbs-table tbody tr.is-task").evaluateAll((nodes, which) => nodes.map((row) => ({
-          key: row.querySelector("[data-key]")?.dataset.key,
-          refs: [...row.querySelectorAll(".wbs-ref")].map((ref) => { const box = ref.getBoundingClientRect(); const clip = ref.closest(which === "gantt" ? ".wbs-gantt-label" : "th").getBoundingClientRect(); return { text: ref.textContent, width: box.width, inside: box.right <= clip.right + 1 && getComputedStyle(ref).visibility !== "hidden" && getComputedStyle(ref.parentElement).display !== "none" }; }),
-        })), view);
-        assert.equal(rows.length, list.length);
-        for (const row of rows) {
-          const task = moved.find((item) => item.key === row.key);
-          const want = (/\/issues\/\d+/u.test(task.task?.issue_url ?? "") ? 1 : 0) + (task.pull_request ? 1 : 0);
-          assert.equal(row.refs.length, want, `${view} ${row.key} refs`);
-          for (const ref of row.refs) assert.ok(ref.width > 0 && ref.inside, `${view} ${row.key} shows ${ref.text}: ${JSON.stringify(ref)}`);
-        }
-        if (view === "table") await pane.locator('.settings-choice[data-mode="gantt"]').click();
-        await pane.locator(view === "gantt" ? ".wbs-gantt" : ".wbs-gantt").waitFor({ state: "visible" });
+      const rows = await pane.locator(".wbs-table tbody tr.is-task").evaluateAll((nodes) => nodes.map((row) => ({
+        key: row.querySelector("[data-key]")?.dataset.key,
+        refs: [...row.querySelectorAll(".wbs-ref")].map((ref) => { const box = ref.getBoundingClientRect(); const clip = ref.closest("th").getBoundingClientRect(); return { text: ref.textContent, width: box.width, inside: box.right <= clip.right + 1 && getComputedStyle(ref).visibility !== "hidden" && getComputedStyle(ref.parentElement).display !== "none" }; }),
+      })));
+      assert.equal(rows.length, list.length);
+      for (const row of rows) {
+        const task = moved.find((item) => item.key === row.key);
+        const want = (/\/issues\/\d+/u.test(task.task?.issue_url ?? "") ? 1 : 0) + (task.pull_request ? 1 : 0);
+        assert.equal(row.refs.length, want, `${row.key} refs`);
+        for (const ref of row.refs) assert.ok(ref.width > 0 && ref.inside, `${row.key} shows ${ref.text}: ${JSON.stringify(ref)}`);
       }
-      await shot(page, "desktop-gantt");
-      // the gantt's time: zoom in, move earlier, a key, back to automatic
-      const width = pane.locator(".wbs-zoom-width");
-      const ticks = () => pane.locator(".wbs-tick").allInnerTexts();
-      const autoWidth = await width.innerText();
-      const autoTicks = await ticks();
-      await pane.locator('.wbs-zoom-button[data-mode="in"]').click();
-      assert.notEqual(await width.innerText(), autoWidth, "zoomed in");
-      await pane.locator('.wbs-zoom-button[data-mode="earlier"]').click();
-      assert.notDeepEqual(await ticks(), autoTicks, "moved earlier");
-      await shot(page, "desktop-gantt-zoomed");
-      await pane.locator(".wbs-gantt-row.is-task .wbs-plan-open").first().focus();
-      await page.keyboard.press("0");
-      assert.equal(await width.innerText(), autoWidth, "0 goes back to the automatic range");
-      assert.deepEqual(await ticks(), autoTicks);
-      await pane.locator(`.wbs-step-open[data-key="demo-repo/task-6"][data-step="${decide.id}"]`).click();
-      await pane.locator(".wbs-side .wbs-step-title").waitFor({ state: "visible" });
-      assert.match(await pane.locator(".wbs-side").innerText(), /Keep the old error codes/u);
-      await shot(page, "desktop-gantt-step");
-      await pane.locator(".wbs-side .wbs-close").click();
-      await pane.locator(".wbs-side").waitFor({ state: "hidden" });
-      await pane.locator('.settings-choice[data-mode="table"]').click();
-      await pane.locator(".wbs-table").waitFor({ state: "visible" });
-      assert.equal(await pane.locator(".wbs-table tbody tr.is-task").count(), list.length);
-      assert.equal(await pane.locator(".wbs-table .wbs-ref.is-pr").count(), 4);
-      assert.equal(await pane.locator('.wbs-table tr.is-task:has([data-key="demo-repo/task-2"]) a.is-pr').getAttribute("href"), "https://example.com/pull/102");
       await shot(page, "desktop-table");
       // a Task row folds its Steps away and opens them again; a Step opens its record beside the table
       const task6 = pane.locator('.wbs-table .wbs-task-toggle[data-key="demo-repo/task-6"]');
@@ -213,9 +177,7 @@ try {
       await shot(page, "desktop-table-step");
       // a Story's name opens its plan; a Task in it opens the Task's plan, and a Step there its record
       await pane.locator(".wbs-side .wbs-close").click();
-      await pane.locator('.settings-choice[data-mode="gantt"]').click();
-      await pane.locator(".wbs-gantt").waitFor({ state: "visible" });
-      await pane.locator(`.wbs-gantt .wbs-story-open[data-story=${JSON.stringify(blockedTask.story)}]`).click();
+      await pane.locator(`.wbs-table .wbs-story-open[data-story=${JSON.stringify(blockedTask.story)}]`).click();
       await pane.locator('.wbs-side[aria-label="Story plan"] .wbs-plan-item').first().waitFor({ state: "visible" });
       const storyTasks = list.filter((task) => task.story === blockedTask.story);
       assert.equal(await pane.locator(".wbs-side .wbs-plan-item").count(), storyTasks.length);
@@ -235,9 +197,9 @@ try {
       await pane.locator(".wbs-side .wbs-back").click();
       await pane.locator('.wbs-side[aria-label="Task plan"]').waitFor({ state: "visible" });
       // the arrow and the name are two buttons: the name leaves the rows folded as they were
-      const arrow = pane.locator('.wbs-gantt .wbs-task-toggle[data-key="demo-repo/task-6"]');
+      const arrow = pane.locator('.wbs-table .wbs-task-toggle[data-key="demo-repo/task-6"]');
       const expanded = await arrow.getAttribute("aria-expanded");
-      await pane.locator('.wbs-gantt .wbs-plan-open[data-key="demo-repo/task-6"]').click();
+      await pane.locator('.wbs-table .wbs-plan-open[data-key="demo-repo/task-6"]').click();
       assert.equal(await arrow.getAttribute("aria-expanded"), expanded);
       await pane.locator(".wbs-side .wbs-close").click();
       // the lens is polled only while shown: switching to the terminal stops it
@@ -248,7 +210,7 @@ try {
     } else {
       await pane.locator(".wbs-card").first().waitFor({ state: "visible" });
       assert.equal(await pane.locator(".wbs-card").count(), list.length);
-      assert.equal(await pane.locator(".wbs-gantt").count(), 0);
+      assert.equal(await pane.locator(".wbs-table").count(), 0);
       // a phone's rows answer a finger: 44px and more
       const heights = await pane.locator(".wbs-card").evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().height));
       assert.ok(heights.every((height) => height >= 44), `card heights ${heights}`);
