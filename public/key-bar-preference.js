@@ -148,6 +148,40 @@ export function writeKeyBarItems(storage, items) {
   }
 }
 
+// When the bar is on screen, chosen in Settings → Terminal & keys and kept per
+// browser: "auto" (below), "show" always, "hide" never. The Chat lens hides it
+// whatever is chosen (styles.css).
+export const KEY_BAR_SHOWN_STORAGE_KEY = "herdrbridge-key-bar-shown";
+export const KEY_BAR_SHOWN_MODES = Object.freeze(["auto", "show", "hide"]);
+
+export function readKeyBarShownMode(storage) {
+  try {
+    const value = storage?.getItem(KEY_BAR_SHOWN_STORAGE_KEY);
+    return KEY_BAR_SHOWN_MODES.includes(value) ? value : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+export function writeKeyBarShownMode(storage, mode) {
+  if (!storage || !KEY_BAR_SHOWN_MODES.includes(mode)) return false;
+  try {
+    storage.setItem(KEY_BAR_SHOWN_STORAGE_KEY, mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Auto shows the bar only where the on-screen keyboard is all there is: the
+// main pointer is a finger, and no physical keyboard has typed on the page.
+// A browser does not say whether a keyboard is plugged in.
+export function keyBarShown({ mode = "auto", primaryTouch = false, physicalKeyboard = false } = {}) {
+  if (mode === "show") return true;
+  if (mode === "hide") return false;
+  return primaryTouch === true && physicalKeyboard !== true;
+}
+
 export function resetKeyBarItems(storage) {
   try {
     storage?.removeItem?.(KEY_BAR_STORAGE_KEY);

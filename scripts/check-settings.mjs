@@ -200,6 +200,20 @@ try {
       // Terminal & keys: Edit keys opens its dialog over the screen. On a
       // touch device it holds the Enter choice; elsewhere no choice.
       await open("Terminal & keys", "terminal");
+      // Key bar: Auto (a touch screen until a physical keyboard types), Show, Hide.
+      const barChoices = pageOf("terminal").locator('[aria-labelledby="settings-key-bar-label"]');
+      const barShown = () => page.evaluate(() => document.body.classList.contains("shows-key-bar"));
+      assert.deepEqual(await barChoices.locator("button").allTextContents(), ["Auto", "Show", "Hide"]);
+      assert.deepEqual(await pressed(barChoices), ["Auto"]);
+      assert.equal(await barShown(), mobile, "Auto shows the bar on a touch screen only");
+      for (const [label, stored, shown] of [["Show", "show", true], ["Hide", "hide", false], ["Auto", "auto", mobile]]) {
+        await barChoices.getByRole("button", { name: label, exact: true }).click();
+        assert.deepEqual(await pressed(barChoices), [label]);
+        assert.equal(await barShown(), shown, `${label} takes effect at once`);
+        assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-key-bar-shown")), stored);
+      }
+      await page.keyboard.press("a");
+      assert.equal(await barShown(), false, "a physical keyboard hides Auto's bar");
       await page.locator("#settings-edit-keys").click();
       await page.locator("#key-bar-dialog").waitFor({ state: "visible" });
       const enterChoice = page.locator("#key-bar-enter");
