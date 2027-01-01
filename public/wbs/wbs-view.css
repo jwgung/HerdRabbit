@@ -54,35 +54,6 @@
   font-weight: 700;
 }
 
-/* The gantt's time: zoom, move, automatic (a wide screen's gantt only). */
-.wbs-zoom {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.wbs-zoom[hidden] {
-  display: none;
-}
-
-.wbs-zoom-button {
-  min-width: 2.2em;
-  justify-content: center;
-}
-
-.wbs-zoom-button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.wbs-zoom-width {
-  min-width: 3.2em;
-  text-align: center;
-  color: var(--muted);
-  font-size: var(--font-sm);
-  font-variant-numeric: tabular-nums;
-}
-
 .wbs-status {
   margin: 0 0 0 auto;
   color: var(--muted);
@@ -163,45 +134,6 @@
   white-space: nowrap;
 }
 
-/* A gantt row is one line: the name gives way to the count and the flags. */
-.wbs-gantt-label .wbs-name {
-  flex: 0 1 auto;
-}
-
-.wbs-gantt-label .wbs-badges {
-  flex: 0 0 auto;
-  flex-wrap: nowrap;
-}
-
-/* A Task row that is too narrow for its flag badges shows a dot instead (the
-   row's title and the Step rows and plan have the flags). */
-.wbs-gantt-label.is-task-label {
-  container-type: inline-size;
-}
-
-.wbs-attention-dot {
-  display: none;
-  flex: 0 0 auto;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--wbs-run);
-}
-
-.wbs-attention-dot.is-danger {
-  background: var(--wbs-stop);
-}
-
-@container (max-width: 560px) {
-  .wbs-gantt-label .wbs-badges {
-    display: none;
-  }
-
-  .wbs-attention-dot {
-    display: inline-block;
-  }
-}
-
 .wbs-story {
   margin: 0;
   color: var(--workspace-heading);
@@ -244,76 +176,6 @@
 .wbs-stage.is-done { background: var(--wbs-done); box-shadow: none; }
 .wbs-stage.is-run { background: var(--wbs-run); box-shadow: none; }
 .wbs-stage.is-stop { background: var(--wbs-stop); box-shadow: none; }
-
-/* --- the gantt ----------------------------------------------------------- */
-
-.wbs-gantt {
-  --wbs-label-width: 40%;
-  position: relative;
-  min-width: 640px;
-  padding-bottom: var(--space-3);
-}
-
-.wbs-gantt-row {
-  display: grid;
-  grid-template-columns: var(--wbs-label-width) minmax(0, 1fr);
-  align-items: center;
-  min-height: 28px;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-}
-
-.wbs-gantt-row.is-axis {
-  position: sticky;
-  top: 0;
-  z-index: var(--layer-raised);
-  min-height: 28px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: var(--font-xs);
-  border-bottom: 1px solid var(--line);
-}
-
-.wbs-gantt-row.is-story {
-  display: block;
-  padding: var(--space-2) var(--space-3) var(--space-1);
-  border-bottom: 0;
-}
-
-.wbs-gantt-label {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-1) var(--space-3);
-}
-
-button.wbs-gantt-label {
-  width: 100%;
-  min-height: 28px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-button.wbs-gantt-label:hover {
-  background: var(--hover-surface);
-}
-
-.wbs-step-open {
-  padding-left: var(--space-6);
-  color: var(--muted);
-}
-
-.wbs-gantt-row.is-selected {
-  background: var(--selected-surface);
-}
-
-.wbs-gantt-row.is-selected .wbs-step-open {
-  color: var(--text);
-}
 
 /* A Task row: the arrow folds its Steps, the name opens its plan. */
 .wbs-task-line {
@@ -419,67 +281,6 @@ button.wbs-gantt-label:hover {
   margin-left: 0;
   align-self: center;
   border: 1px solid var(--line);
-}
-
-.wbs-track {
-  position: relative;
-  height: 100%;
-  min-height: 28px;
-}
-
-.wbs-tick {
-  position: absolute;
-  top: 50%;
-  left: var(--wbs-left);
-  transform: translate(-50%, -50%);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Grid lines and the now line, over the time column of every row. */
-.wbs-gantt-lines {
-  position: absolute;
-  inset: 0 0 0 var(--wbs-label-width);
-  pointer-events: none;
-}
-
-.wbs-gridline,
-.wbs-now {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--wbs-left);
-  width: 1px;
-}
-
-.wbs-gridline {
-  background: color-mix(in srgb, var(--line) 60%, transparent);
-}
-
-.wbs-now {
-  width: 2px;
-  background: var(--accent);
-}
-
-.wbs-bar {
-  position: absolute;
-  top: 50%;
-  left: var(--wbs-left);
-  width: max(3px, var(--wbs-width));
-  height: 12px;
-  transform: translateY(-50%);
-  border-radius: var(--radius-xs);
-}
-
-.wbs-bar.is-done { background: var(--wbs-done); }
-.wbs-bar.is-run { background: var(--wbs-run); }
-.wbs-bar.is-stop { background: var(--wbs-stop); }
-
-/* A Task's whole recorded time, under its Steps' bars. */
-.wbs-bar.is-span {
-  height: 4px;
-  background: var(--muted);
-  opacity: 0.6;
 }
 
 /* --- the table ----------------------------------------------------------- */
@@ -813,8 +614,7 @@ button.wbs-gantt-label:hover {
 }
 
 /* "#12" and "PR #34" beside a Task's name (the state is the number's colour; the Task's own screens have the words).
-   The numbers are never hidden or cut: the name gives way first (down to about 8em),
-   and in a gantt row the flag badges before that (see .wbs-attention-dot). */
+   The numbers are never hidden or cut: the name gives way first (down to about 8em). */
 .wbs-refs {
   flex: 0 0 auto;
   display: inline-block;
@@ -949,7 +749,6 @@ a.wbs-ref:hover {
 
 /* Touch: a press lands on 44px or more. */
 @media (hover: none) {
-  button.wbs-gantt-label,
   .wbs-task-toggle,
   .wbs-plan-open,
   .wbs-story-open,
@@ -957,8 +756,7 @@ a.wbs-ref:hover {
   .wbs-plan-toggle,
   .wbs-table .wbs-step-open,
   .wbs-back,
-  .wbs-close,
-  .wbs-pane .settings-choice {
+  .wbs-close {
     min-height: 44px;
   }
 

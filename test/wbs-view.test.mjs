@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import {
-  createWbsView, renderCards, renderGantt, renderStepDetail, renderStoryPlan, renderTable, renderTaskPlan, renderTaskSteps,
+  createWbsView, renderCards, renderStepDetail, renderStoryPlan, renderTable, renderTaskPlan, renderTaskSteps,
 } from "../public/wbs/wbs-view.js";
 
 const LIST = JSON.parse(await readFile(new URL("./fixtures/wbs-list.json", import.meta.url), "utf8"));
@@ -73,45 +73,6 @@ function press(root, node) {
 const all = (node, className) => node.querySelectorAll(`.${className}`);
 const texts = (node, className) => all(node, className).map((item) => item.textContent);
 
-test("the gantt has an axis, a now line, Story, Task and Step rows, and bars only for recorded time", () => {
-  const document = fakeDocument();
-  const gantt = renderGantt(document, LIST, { now: NOW, open: new Set(["demo-repo/task-6"]) });
-  assert.ok(all(gantt, "wbs-tick").length >= 2);
-  assert.equal(all(gantt, "wbs-now").length, 1);
-  assert.deepEqual(texts(gantt, "wbs-story"), ["No story", "Story A: 데이터 API 전환", "Story B: 수집 성능 측정"]);
-  assert.equal(all(gantt, "is-task").length, LIST.length);
-  // only the open task shows its steps
-  const steps = all(gantt, "is-step");
-  assert.equal(steps.length, LIST[5].steps.length);
-  // done green, in progress yellow, the two steps not started have no bar
-  const bars = steps.map((row) => all(row, "wbs-bar").map((bar) => bar.className));
-  assert.deepEqual(bars.slice(0, 5), Array(5).fill(["wbs-bar is-done"]));
-  assert.deepEqual(bars[5], ["wbs-bar is-run"]);
-  assert.deepEqual(bars.slice(6), [[], []]);
-  // bars sit inside the range
-  for (const bar of all(gantt, "wbs-bar")) {
-    const left = parseFloat(bar.style.props.get("--wbs-left"));
-    const width = parseFloat(bar.style.props.get("--wbs-width"));
-    assert.ok(left >= 0 && left + width <= 100.001, `${left} + ${width}`);
-  }
-  // the task's toggle says whether it is open
-  const toggles = all(gantt, "wbs-task-toggle");
-  assert.deepEqual(toggles.map((button) => button.getAttribute("aria-expanded")).filter((value) => value === "true"), ["true"]);
-});
-
-test("a blocked step's bar turns red where it stopped, and its flags show", () => {
-  const document = fakeDocument();
-  const task = { key: "k", lifecycle: "진행", story: null, task: { title: "T" }, progress: { done: 0, total: 1 },
-    attention: [{ step: "s1", flag: "needs-decision" }],
-    steps: [{ id: "s1", title: "Decide", state: "BLOCKED", started_at: "2026-12-14T05:00:00.000Z", blocker: { type: "decision", reason: "A or B", since: "2026-12-14T06:00:00.000Z" }, flags: ["needs-decision"] }] };
-  const gantt = renderGantt(document, [task], { now: NOW, open: new Set(["k"]) });
-  assert.deepEqual(all(gantt, "wbs-bar").map((bar) => bar.className), ["wbs-bar is-span", "wbs-bar is-run", "wbs-bar is-stop"]);
-  assert.deepEqual(all(gantt, "ui-badge").map((badge) => [badge.className, badge.textContent]), [
-    // the task's row says what, the step's row where
-    ["ui-badge is-danger", "Needs decision"], ["ui-badge is-danger", "Needs decision"],
-  ]);
-});
-
 test("the table has a row per task with a stage per step, the current step, n/m and attention", () => {
   const document = fakeDocument();
   const table = renderTable(document, LIST);
@@ -128,6 +89,17 @@ test("the table has a row per task with a stage per step, the current step, n/m 
   const finished = rows.find((item) => item.textContent.includes("Task 1:"));
   assert.match(finished.textContent, /Finished/u);
   assert.match(finished.textContent, /All steps done/u);
+});
+
+test("a blocked step's flags show on its task's row and on the step's own", () => {
+  const document = fakeDocument();
+  const task = { key: "k", lifecycle: "진행", story: null, task: { title: "T" }, progress: { done: 0, total: 1 },
+    attention: [{ step: "s1", flag: "needs-decision" }],
+    steps: [{ id: "s1", title: "Decide", state: "BLOCKED", started_at: "2026-12-14T05:00:00.000Z", blocker: { type: "decision", reason: "A or B", since: "2026-12-14T06:00:00.000Z" }, flags: ["needs-decision"] }] };
+  const table = renderTable(document, [task], { open: new Set(["k"]) });
+  assert.deepEqual(all(table, "ui-badge").map((badge) => [badge.className, badge.textContent]), [
+    ["ui-badge is-danger", "s1: Needs decision"], ["ui-badge is-danger", "Needs decision"],
+  ]);
 });
 
 test("the table opens a task's steps under it, and a step's record beside it", async () => {
@@ -151,7 +123,6 @@ test("the table opens a task's steps under it, and a step's record beside it", a
   view.show();
   await settle();
   const root = view.root;
-  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "table"));
   assert.equal(all(root, "wbs-table").length, 1);
   assert.equal(all(root, "is-step").length, 0, "no Task is open at first");
   const task6 = () => all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6");
@@ -208,7 +179,7 @@ test("a story's plan lists its tasks, and a task's plan its issue, intent, revis
   assert.equal(all(unsafe, "wbs-link").length, 0);
 });
 
-test("on a desktop a story or a task name opens its plan beside the gantt, and the plan opens a step", async () => {
+test("on a desktop a story or a task name opens its plan beside the table, and the plan opens a step", async () => {
   const { view } = viewFor();
   view.show();
   await settle();
@@ -250,8 +221,7 @@ test("on a desktop a story or a task name opens its plan beside the gantt, and t
   press(root, all(side(), "wbs-close")[0]);
   assert.equal(side().hidden, true);
 
-  // the table's names open the same plans
-  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "table"));
+  // the names in the table open the same plans again
   press(root, all(all(root, "wbs-table")[0], "wbs-plan-open").find((button) => button.dataset.key === "demo-repo/task-6"));
   assert.equal(side().getAttribute("aria-label"), "Task plan");
   press(root, all(all(root, "wbs-table")[0], "wbs-story-open")[0]);
@@ -298,8 +268,8 @@ test("a Task shows its issue number and pull request: links beside a name, text 
   const tasks = [merged, withIssue, none, older];
   const refs = (root, key) => all(root, "wbs-refs").filter((node) => node.parentNode.children.some((child) => child.dataset?.key === key));
 
-  // gantt and table: the name is a button of its own, so the numbers are links beside it
-  for (const root of [renderGantt(document, tasks, { now: NOW }), renderTable(document, tasks)]) {
+  // table: the name is a button of its own, so the numbers are links beside it
+  for (const root of [renderTable(document, tasks)]) {
     const [issue, pr] = refs(root, "demo-repo/task-2")[0].children;
     assert.deepEqual([issue.tagName, issue.textContent, issue.getAttribute("href")], ["A", "#2", "https://example.com/issues/2"]);
     assert.deepEqual([pr.tagName, pr.textContent, pr.getAttribute("href"), pr.className], ["A", "PR #102", "https://example.com/pull/102", "wbs-ref is-pr tone-run"]);
@@ -460,19 +430,14 @@ test("the view polls only while shown, and says whether the pane has a WBS", asy
   assert.deepEqual(gone.availability, [{ available: false, reason: "not_wbs" }]);
 });
 
-test("a wide view switches between gantt and table, and a step opens beside it", async () => {
+test("a wide view shows the table alone, with no view switch or time controls, and a step opens beside it", async () => {
   const { view } = viewFor();
   view.show();
   await settle();
   const root = view.root;
   assert.equal(root.dataset.layout, "wide");
-  assert.equal(all(root, "wbs-gantt").length, 1);
-  const table = all(root, "settings-choice").find((button) => button.dataset.mode === "table");
-  press(root, table);
-  assert.equal(all(root, "wbs-gantt").length, 0);
   assert.equal(all(root, "wbs-table").length, 1);
-  assert.equal(table.getAttribute("aria-pressed"), "true");
-  press(root, all(root, "settings-choice").find((button) => button.dataset.mode === "gantt"));
+  assert.equal(all(root, "settings-choice").length, 0);
   assert.equal(all(root, "wbs-step-open").length, 0, "every Task starts folded");
   press(root, all(root, "wbs-task-toggle").find((button) => button.dataset.key === "demo-repo/task-6"));
   const step = all(root, "wbs-step-open")[0];
@@ -495,7 +460,7 @@ test("a phone goes from cards to a task's steps to a step, and back", async () =
   await settle();
   const root = view.root;
   assert.equal(root.dataset.layout, "compact");
-  assert.equal(all(root, "wbs-modes")[0].hidden, true, "no gantt on a phone");
+  assert.equal(all(root, "wbs-table").length, 0, "no table on a phone");
   press(root, all(root, "wbs-card").find((card) => card.dataset.key === "demo-repo/task-6"));
   assert.equal(all(root, "wbs-step-row").length, 8);
   press(root, all(root, "wbs-step-row")[5]);
@@ -513,69 +478,20 @@ test("a failed poll keeps what was shown and says so", async () => {
   await settle();
   fail = true;
   await view.refresh();
-  assert.equal(all(view.root, "wbs-gantt").length, 1);
+  assert.equal(all(view.root, "wbs-table").length, 1);
   assert.equal(all(view.root, "wbs-status")[0].textContent, "Couldn't update the WBS. Trying again shortly.");
-});
-
-test("a wide gantt zooms, moves and goes back to its automatic time, by buttons and keys", async () => {
-  const { view } = viewFor();
-  view.show();
-  await settle();
-  const root = view.root;
-  const zoom = all(root, "wbs-zoom")[0];
-  assert.equal(zoom.hidden, false);
-  const button = (which) => all(root, "wbs-zoom-button").find((node) => node.dataset.mode === which);
-  const width = () => all(root, "wbs-zoom-width")[0].textContent;
-  const axis = () => texts(root, "wbs-tick").join(" ");
-  const auto = [width(), axis()];
-  assert.equal(button("auto").getAttribute("aria-pressed"), "true");
-  press(root, button("in"));
-  assert.equal(width(), "6h", "the fixture's automatic range is a little over 6h; one step in is 6h");
-  assert.equal(button("auto").getAttribute("aria-pressed"), "false");
-  const zoomed = axis();
-  assert.notEqual(zoomed, auto[1]);
-  press(root, button("earlier"));
-  assert.notEqual(axis(), zoomed, "moved earlier");
-  assert.equal(width(), "6h");
-  press(root, button("auto"));
-  assert.deepEqual([width(), axis()], auto);
-  // the TUI's keys, on the gantt
-  const key = (name) => {
-    const event = new Event("keydown");
-    Object.defineProperty(event, "target", { value: all(root, "wbs-gantt")[0] });
-    Object.defineProperty(event, "key", { value: name });
-    root.dispatchEvent(event);
-  };
-  key("-");
-  assert.equal(width(), "12h");
-  key("ArrowLeft");
-  assert.notEqual(axis(), auto[1]);
-  key("0");
-  assert.deepEqual([width(), axis()], auto);
-  // only over the gantt
-  press(root, all(root, "settings-choice").find((node) => node.dataset.mode === "table"));
-  assert.equal(all(root, "wbs-zoom")[0].hidden, true);
-});
-
-test("a phone has no gantt time controls", async () => {
-  const { view } = viewFor({ compact: true });
-  view.show();
-  await settle();
-  assert.equal(all(view.root, "wbs-zoom")[0].hidden, true);
 });
 
 test("the renderers have delete buttons only when asked, and a card's is beside it, not inside", () => {
   const document = fakeDocument();
-  for (const draw of [renderGantt.bind(null, document, LIST, { now: NOW }), renderTable.bind(null, document, LIST), renderCards.bind(null, document, LIST)]) {
+  for (const draw of [renderTable.bind(null, document, LIST), renderCards.bind(null, document, LIST)]) {
     assert.equal(all(draw(), "wbs-remove").length, 0);
   }
   const buttons = (node) => all(node, "wbs-remove");
-  const gantt = renderGantt(document, LIST, { now: NOW, canRemove: true });
-  assert.equal(buttons(gantt).filter((node) => node.dataset.key).length, LIST.length);
-  assert.deepEqual(buttons(gantt).filter((node) => node.dataset.story !== undefined).map((node) => node.dataset.story),
-    ["", "Story A: 데이터 API 전환", "Story B: 수집 성능 측정"]);
   const table = renderTable(document, LIST, { canRemove: true });
-  assert.equal(buttons(table).length, LIST.length + 3);
+  assert.equal(buttons(table).filter((node) => node.dataset.key).length, LIST.length);
+  assert.deepEqual(buttons(table).filter((node) => node.dataset.story !== undefined).map((node) => node.dataset.story),
+    ["", "Story A: 데이터 API 전환", "Story B: 수집 성능 측정"]);
   const cards = renderCards(document, LIST, { canRemove: true });
   assert.equal(buttons(cards).length, LIST.length + 3);
   for (const button of buttons(cards)) {
@@ -585,7 +501,7 @@ test("the renderers have delete buttons only when asked, and a card's is beside 
     assert.match(button.getAttribute("aria-label"), /^Delete record/u);
     for (let at = button.parentNode; at; at = at.parentNode) assert.notEqual(at.tagName, "BUTTON", "a button inside a button");
   }
-  assert.match(buttons(gantt)[1].getAttribute("aria-label"), /^Delete record of Task 1/u);
+  assert.match(buttons(table)[1].getAttribute("aria-label"), /^Delete record of Task 1/u);
 });
 
 function removableView({ compact = false, canRemove = true, sure = true, postJson, list = LIST } = {}) {
@@ -726,11 +642,11 @@ test("a poll that brings nothing new does not draw the rows again", async () => 
     const { view } = removableView({ canRemove });
     view.show();
     await settle();
-    const row = all(view.root, "wbs-gantt-row")[1];
+    const row = view.root.querySelectorAll("tr")[1];
     assert.ok(row);
     await view.refresh();
     await view.refresh();
-    assert.equal(all(view.root, "wbs-gantt-row")[1], row, `the same row stays (canRemove ${canRemove})`);
+    assert.equal(view.root.querySelectorAll("tr")[1], row, `the same row stays (canRemove ${canRemove})`);
   }
 });
 
@@ -741,7 +657,7 @@ test("a WBS on screen outlasts two not_wbs answers in a row, and the third says 
   const { view, availability } = viewFor({ answer: () => answers[index++]() });
   view.show();
   await settle();
-  const cards = () => all(view.root, "wbs-gantt").length + all(view.root, "wbs-card").length;
+  const cards = () => all(view.root, "wbs-table").length + all(view.root, "wbs-card").length;
   for (let i = 1; i < answers.length; i++) await view.refresh();
   assert.deepEqual(availability, [{ available: true }, { available: true }, { available: false, reason: "not_wbs" }]);
   assert.ok(cards() > 0, "what was shown is not cleared by the view itself");
