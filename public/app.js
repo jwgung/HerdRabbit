@@ -85,6 +85,9 @@ import { slashCommandsSource } from "./composer-slash.js?v=1.4.86";
 import { createComposerDrafts, draftScreenIsSecret, draftScreenShowsPrompt } from "./composer-draft-preference.js?v=1.4.86";
 import {
   readKeyBarItems,
+  keyBarShown,
+  readKeyBarShownMode,
+  writeKeyBarShownMode,
 } from "./key-bar-preference.js?v=1.4.86";
 import {
   clearLaunchToken,
@@ -406,8 +409,15 @@ const OUTPUT_POLL_TICK_MS = 100;
 // keyboard without a way to break a line after a reload.
 let enterKeyMode = readEnterKeyMode(browserStorage());
 let physicalKeyboardSeen = false;
+// When the key bar is on screen (see key-bar-preference.js).
+let keyBarShownMode = readKeyBarShownMode(panePreferenceStorage);
 document.addEventListener("keydown", (event) => {
-  if (!physicalKeyboardSeen && looksLikePhysicalKey(event)) physicalKeyboardSeen = true;
+  if (physicalKeyboardSeen || !looksLikePhysicalKey(event)) return;
+  physicalKeyboardSeen = true;
+  syncKeyBarShown();
+  // In the terminal panel this key takes the modifier held on the bar
+  // (key-bar.js); anywhere else nothing does, and it would stay on unseen.
+  if (!elements.terminalPanel.contains(event.target)) releaseHiddenKeyModifiers();
 }, { capture: true, passive: true });
 
 function usesTouchInputEnvironment() {
@@ -420,15 +430,22 @@ function usesTouchInputEnvironment() {
   });
 }
 
-// The special-key bar is for screens without a keyboard of their own: a touch
-// screen or a phone-sized window. A desktop types Esc, Ctrl and the arrows
-// itself, so the terminal gets that room.
+// The special-key bar is for screens without a keyboard of their own (see
+// keyBarShown). Elsewhere Esc, Ctrl and the arrows are typed, and the terminal
+// gets that room.
 function syncKeyBarShown() {
-  document.body.classList.toggle("shows-key-bar", usesTouchInputEnvironment() || !desktopMedia.matches);
+  document.body.classList.toggle("shows-key-bar", keyBarShown({
+    mode: keyBarShownMode, primaryTouch: primaryTouchMedia.matches, physicalKeyboard: physicalKeyboardSeen,
+  }));
 }
 syncKeyBarShown();
-for (const media of [desktopMedia, primaryTouchMedia, anyCoarsePointerMedia, anyHoverMedia, compactInputMedia]) {
-  media.addEventListener("change", syncKeyBarShown);
+primaryTouchMedia.addEventListener("change", () => {
+  syncKeyBarShown();
+  releaseHiddenKeyModifiers();
+});
+// A Ctrl, Alt or Shift held on a bar that went away would stay on unseen.
+function releaseHiddenKeyModifiers() {
+  if (!document.body.classList.contains("shows-key-bar")) clearKeyModifiers();
 }
 
 function clearSidebarAnimationState() {
@@ -704,6 +721,13 @@ const {
   get paneGrid() { return paneGrid; },
   get chatLens() { return chatLens; },
   openKeyBarDialog: (...args) => openKeyBarDialog(...args),
+  getKeyBarShownMode: () => keyBarShownMode,
+  setKeyBarShownMode: (mode) => {
+    keyBarShownMode = mode;
+    writeKeyBarShownMode(panePreferenceStorage, mode);
+    syncKeyBarShown();
+    releaseHiddenKeyModifiers();
+  },
   showPasskeys: (...args) => showPasskeys(...args),
   showSessions: (...args) => showSessions(...args),
   showServerDetails: (...args) => showServerDetails(...args),

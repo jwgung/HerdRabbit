@@ -200,6 +200,30 @@ try {
       // Terminal & keys: Edit keys opens its dialog over the screen. On a
       // touch device it holds the Enter choice; elsewhere no choice.
       await open("Terminal & keys", "terminal");
+      // Key bar: Auto (a touch screen until a physical keyboard types), Show, Hide.
+      const barChoices = pageOf("terminal").locator('[aria-labelledby="settings-key-bar-label"]');
+      const barShown = () => page.evaluate(() => document.body.classList.contains("shows-key-bar"));
+      assert.deepEqual(await barChoices.locator("button").allTextContents(), ["Auto", "Show", "Hide"]);
+      assert.deepEqual(await pressed(barChoices), ["Auto"]);
+      assert.equal(await barShown(), mobile, "Auto shows the bar on a touch screen only");
+      // A modifier held on the bar does not stay on once the bar is hidden.
+      await barChoices.getByRole("button", { name: "Show", exact: true }).click();
+      const ctrl = page.locator('#quick-keys [data-modifier="ctrl"]');
+      await ctrl.evaluate((button) => button.click());
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "true");
+      await barChoices.getByRole("button", { name: "Hide", exact: true }).click();
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "false", "hiding the bar lets its held modifier go");
+      for (const [label, stored, shown] of [["Show", "show", true], ["Hide", "hide", false], ["Auto", "auto", mobile]]) {
+        await barChoices.getByRole("button", { name: label, exact: true }).click();
+        assert.deepEqual(await pressed(barChoices), [label]);
+        assert.equal(await barShown(), shown, `${label} takes effect at once`);
+        assert.equal(await page.evaluate(() => localStorage.getItem("herdrbridge-key-bar-shown")), stored);
+      }
+      if (mobile) await ctrl.evaluate((button) => button.click());
+      await page.keyboard.press("a");
+      assert.equal(await barShown(), false, "a physical keyboard hides Auto's bar");
+      // Typed away from the terminal, that key takes no modifier: it is let go.
+      assert.equal(await ctrl.getAttribute("aria-pressed"), "false");
       await page.locator("#settings-edit-keys").click();
       await page.locator("#key-bar-dialog").waitFor({ state: "visible" });
       const enterChoice = page.locator("#key-bar-enter");

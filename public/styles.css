@@ -5189,7 +5189,7 @@ body.is-sidebar-dragging * {
   display: grid;
 }
 
-/* No key bar on a desktop (app.js syncKeyBarShown): the composer moves up
+/* No key bar (app.js syncKeyBarShown): the composer moves up
    into its row. Each selector names the rule above it outranks: the bar a
    grid keeps over a Chat cell, and the grid's and the lens's rows. */
 body:not(.shows-key-bar) .terminal-panel .quick-keys,

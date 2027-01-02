@@ -474,6 +474,17 @@
             <div class="settings-card">
               <div class="settings-row">
                 <div class="settings-row-copy">
+                  <span id="settings-key-bar-label" class="settings-row-label">Key bar</span>
+                  <p id="settings-key-bar-hint" class="settings-row-hint" aria-live="polite"></p>
+                </div>
+                <div class="settings-choices" role="group" aria-labelledby="settings-key-bar-label" aria-describedby="settings-key-bar-hint">
+                  <button type="button" class="settings-choice" data-key-bar-shown="auto" aria-pressed="false">Auto</button>
+                  <button type="button" class="settings-choice" data-key-bar-shown="show" aria-pressed="false">Show</button>
+                  <button type="button" class="settings-choice" data-key-bar-shown="hide" aria-pressed="false">Hide</button>
+                </div>
+              </div>
+              <div class="settings-row">
+                <div class="settings-row-copy">
                   <span class="settings-row-label">Keys under the terminal</span>
                   <p class="settings-row-hint">The keys and their order; on a touch screen, also what Enter does.</p>
                 </div>

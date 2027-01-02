@@ -18,6 +18,13 @@ const OPEN_PANES_IN_HINTS = Object.freeze({
   terminal: "Panes open in Terminal. A pane you switched keeps its choice.",
 });
 
+// What each "Key bar" choice does, under the choice.
+const KEY_BAR_SHOWN_HINTS = Object.freeze({
+  auto: "Shown on a phone or tablet until a physical keyboard types on the page.",
+  show: "Always shown under the terminal.",
+  hide: "Never shown.",
+});
+
 // The settings screen (⚙ at the foot of the sidebar): what belongs to this
 // browser rather than to a machine, in pages. On a desktop it is a dialog with
 // the page list on the left; on a phone a full-screen list where each page
@@ -27,7 +34,7 @@ const OPEN_PANES_IN_HINTS = Object.freeze({
 export function createSettings(deps) {
   const {
     state, api, snapshotRecords, setFeedback, panePreferenceStorage, desktopMedia,
-    openKeyBarDialog, showPasskeys, showSessions, showServerDetails, openConnectPc, sidebarActionMenu,
+    openKeyBarDialog, getKeyBarShownMode, setKeyBarShownMode, showPasskeys, showSessions, showServerDetails, openConnectPc, sidebarActionMenu,
     refreshSnapshot = async () => {}, showPane = () => {},
   } = deps;
 
@@ -188,6 +195,14 @@ export function createSettings(deps) {
 
   // Terminal & keys
   document.querySelector("#settings-edit-keys").addEventListener("click", () => openKeyBarDialog());
+  const keyBarChoices = dialog.querySelectorAll("[data-key-bar-shown]");
+  const keyBarHint = document.querySelector("#settings-key-bar-hint");
+  for (const button of keyBarChoices) {
+    button.addEventListener("click", () => {
+      setKeyBarShownMode(button.dataset.keyBarShown);
+      syncSettings();
+    });
+  }
   const gridFitRow = document.querySelector("#settings-grid-fit-row");
   const gridFitHint = document.querySelector("#settings-grid-fit-hint");
   const gridFitChoices = dialog.querySelectorAll("[data-grid-fit]");
@@ -304,6 +319,10 @@ export function createSettings(deps) {
     pressOnly(widthChoices, "data-chat-width", CHAT_WIDTHS.includes(width) ? width : "default");
     pressOnly(htmlScriptsChoices, "data-html-scripts", readHtmlScripts(panePreferenceStorage) ? "on" : "off");
     pressOnly(htmlInternetChoices, "data-html-internet", readHtmlInternet(panePreferenceStorage) ? "on" : "off");
+
+    const keyBarMode = getKeyBarShownMode();
+    pressOnly(keyBarChoices, "data-key-bar-shown", keyBarMode);
+    keyBarHint.textContent = KEY_BAR_SHOWN_HINTS[keyBarMode];
 
     gridFitRow.hidden = !desktopMedia.matches;
     pressOnly(gridFitChoices, "data-grid-fit", deps.paneGrid.fit ? "on" : "off");

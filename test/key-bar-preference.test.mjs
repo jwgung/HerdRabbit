@@ -6,6 +6,9 @@ import {
   KEY_BAR_STORAGE_KEY,
   addKeyBarItem,
   customKeyBarItem,
+  keyBarShown,
+  readKeyBarShownMode,
+  writeKeyBarShownMode,
   keyBarItemId,
   keyBarItemKey,
   keyBarItemLabel,
@@ -118,4 +121,26 @@ test("a stored base key must be one the window can create", () => {
   ]), ["Esc", "F12", "Ctrl+R", "é", "Alt+PgUp"]);
   assert.equal(customKeyBarItem("xyz", ["ctrl"]), null);
   assert.equal(customKeyBarItem("f5", ["ctrl"]).key, "f5");
+});
+
+test("the bar's Auto shows it for a touch screen alone, Show and Hide whatever the device", () => {
+  assert.equal(keyBarShown({ primaryTouch: true }), true, "a phone or a tablet");
+  assert.equal(keyBarShown({ primaryTouch: false }), false, "a desktop, a narrow window, a touch laptop");
+  assert.equal(keyBarShown({ primaryTouch: true, physicalKeyboard: true }), false, "a tablet once its keyboard has typed");
+  assert.equal(keyBarShown({ mode: "show", primaryTouch: false, physicalKeyboard: true }), true);
+  assert.equal(keyBarShown({ mode: "hide", primaryTouch: true }), false);
+});
+
+test("the choice is kept per browser, and anything else reads as Auto", () => {
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.equal(readKeyBarShownMode(storage), "auto");
+  assert.equal(writeKeyBarShownMode(storage, "hide"), true);
+  assert.equal(readKeyBarShownMode(storage), "hide");
+  assert.equal(writeKeyBarShownMode(storage, "sometimes"), false);
+  assert.equal(readKeyBarShownMode(storage), "hide");
+  values.set("herdrbridge-key-bar-shown", "sometimes");
+  assert.equal(readKeyBarShownMode(storage), "auto");
+  assert.equal(readKeyBarShownMode(null), "auto");
+  assert.equal(readKeyBarShownMode({ getItem() { throw new Error("denied"); } }), "auto");
 });

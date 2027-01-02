@@ -211,6 +211,9 @@ try {
       else await page.keyboard.type(text, { delay: 0 });
     };
     const clear = async () => { await input.fill(""); await expandedIs(page, false); };
+    // A phone types on its on-screen keyboard: Playwright's key presses would
+    // read as a physical keyboard's, which takes the key bar away.
+    const typeKeys = (text) => (mobile ? page.keyboard.insertText(text) : page.keyboard.type(text));
 
     await page.goto(`${url}/?pane=${encodeURIComponent("w1:p1")}`);
     await terminalShows("ready terminal");
@@ -227,7 +230,7 @@ try {
       // A short text keeps the one row.
       await clear();
       await input.click();
-      await page.keyboard.type("hello there");
+      await typeKeys("hello there");
       await page.waitForTimeout(100);
       assertOneRow(await measure(page), `${at} short`);
       if (shots && lens === "terminal") {
@@ -283,14 +286,14 @@ try {
 
       // Clearing folds it back to the same one row as before.
       await clear();
-      await page.keyboard.type("hi");
+      await typeKeys("hi");
       assertOneRow(await measure(page), `${at} after clearing`);
 
       // A newline expands.
       await clear();
-      await page.keyboard.type("one");
+      await typeKeys("one");
       if (mobile) await page.keyboard.insertText("\ntwo");
-      else { await page.keyboard.press("Control+Enter"); await page.keyboard.type("two"); }
+      else { await page.keyboard.press("Control+Enter"); await typeKeys("two"); }
       await expandedIs(page, true);
       assertCard(await measure(page), `${at} newline`);
       assert.equal(await input.inputValue(), "one\ntwo");
@@ -302,7 +305,7 @@ try {
       await page.waitForFunction(() => document.querySelector("#terminal-input").value === "");
       await expandedIs(page, false);
       assert.deepEqual(herdr.sent.slice(before).map((item) => item.text), ["one\ntwo"], `${at}: the text went`);
-      await page.keyboard.type("hi");
+      await typeKeys("hi");
       assertOneRow(await measure(page), `${at} after sending`);
       if (!mobile) assert.equal(await page.evaluate(() => document.activeElement?.id), "terminal-input", `${at}: focus back in the composer`);
 
